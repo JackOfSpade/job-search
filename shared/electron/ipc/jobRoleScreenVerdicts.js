@@ -38,6 +38,8 @@ const VERSION = 3;
 // saved store had reached 19,058 entries under the old 20,000 cap, so a busy month began evicting verdicts that
 // were still being replayed.
 const ROLE_SCREEN_VERDICT_MAX_ENTRIES = 50_000;
+// A replay refreshes a row's usedAt only when it is at least this old.
+const USED_AT_REFRESH_MS = 24 * 60 * 60 * 1000;
 // A replayed mismatch needs this many DISTINCT employers behind it.
 const ROLE_SCREEN_MISMATCH_MIN_COMPANIES = 2;
 // Enough to prove a title is not one employer's quirk, few enough to bound
@@ -276,8 +278,14 @@ export function createJobRoleScreenVerdictStore(dir, { maxEntries = ROLE_SCREEN_
     if (keys.length === 0) return;
     try {
       await withFreshEntries(async (entries) => {
-        for (const key of keys) { const row = entries.get(key); if (row) row.usedAt = now; }
-        await write(entries);
+        // usedAt is only an LRU hint: refresh it at one-day granularity so a
+        // replay does not change (and re-upload) nearly every row each session.
+        let touched = false;
+        for (const key of keys) {
+          const row = entries.get(key);
+          if (row && !(now - (row.usedAt || 0) < USED_AT_REFRESH_MS)) { row.usedAt = now; touched = true; }
+        }
+        if (touched) await write(entries);
       });
     } catch { /* use times are only an eviction hint */ }
   }

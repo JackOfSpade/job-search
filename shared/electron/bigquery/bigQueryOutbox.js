@@ -135,7 +135,76 @@ function toTimestamp(value, fallback) {
  * that BigQuery's JSON reader refuses, failing the row; it becomes U+FFFD.
  */
 export function bigQueryRowLine(row) {
-  return JSON.stringify(row, (_key, value) => (typeof value === 'string' && !value.isWellFormed() ? value.toWellFormed() : value));
+  const line = JSON.stringify(row, (_key, value) => (typeof value === 'string' && !value.isWellFormed() ? value.toWellFormed() : value));
+  // Common path: no lone-surrogate or NUL escape in the output (keys included).
+  if (typeof line !== 'string' || !/\\u(?:d[89a-f][0-9a-f]{2}|0000)/i.test(line)) return line;
+  return JSON.stringify(cleanForBigQuery(JSON.parse(line)));
+}
+
+function cleanBigQueryText(text) {
+  const wellFormed = text.isWellFormed() ? text : text.toWellFormed();
+  return wellFormed.includes('\u0000') ? wellFormed.replaceAll('\u0000', '\uFFFD') : wellFormed;
+}
+
+function cleanForBigQuery(value) {
+  if (typeof value === 'string') return cleanBigQueryText(value);
+  if (Array.isArray(value)) return value.map(cleanForBigQuery);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value)) out[cleanBigQueryText(key)] = cleanForBigQuery(value[key]);
+    return out;
+  }
+  return value;
+}
+
+/** Hex code points (no text) of up to `limit` lone surrogates / control characters in a string. */
+function offendingCodePoints(text, found, limit) {
+  for (const ch of text) {
+    if (found.length >= limit) return;
+    const code = ch.codePointAt(0);
+    if ((code >= 0xd800 && code <= 0xdfff) || code < 0x20 || (code >= 0x7f && code <= 0x9f)) found.push(code.toString(16).padStart(4, '0'));
+  }
+}
+
+function offendingInLine(line, limit = 5) {
+  const found = [];
+  try {
+    let budget = 20000;
+    const walk = (value) => {
+      if (found.length >= limit || budget-- <= 0) return;
+      if (typeof value === 'string') offendingCodePoints(value, found, limit);
+      else if (Array.isArray(value)) for (const item of value) walk(item);
+      else if (value && typeof value === 'object') {
+        for (const key of Object.keys(value)) { offendingCodePoints(key, found, limit); walk(value[key]); }
+      }
+    };
+    try { walk(JSON.parse(line)); } catch { offendingCodePoints(line, found, limit); }
+  } catch { /* diagnostics never throw */ }
+  return found;
+}
+
+/**
+ * Where the rejected rows are, without their content: [{ line, offset, length,
+ * codePoints }] (at most 5 rows), from BigQuery's "row starting at position N".
+ */
+function rejectedDiagnostics(text, rowErrors) {
+  try {
+    const bytes = Buffer.from(text, 'utf8');
+    const starts = [];
+    for (const message of rowErrors || []) {
+      const match = /row starting at position (\d+)/i.exec(String(message));
+      if (match && Number(match[1]) < bytes.length && !starts.includes(Number(match[1]))) starts.push(Number(match[1]));
+    }
+    const out = [];
+    for (const start of starts.slice(0, 5)) {
+      const end = bytes.indexOf(10, start);
+      const lineBytes = bytes.subarray(start, end === -1 ? bytes.length : end);
+      let index = 0;
+      for (let at = bytes.indexOf(10); at !== -1 && at < start; at = bytes.indexOf(10, at + 1)) index += 1;
+      out.push({ line: index, offset: start, length: lineBytes.length, codePoints: offendingInLine(lineBytes.toString('utf8')) });
+    }
+    return out;
+  } catch { return []; }
 }
 
 export function configureBigQueryOutbox({ root, app = null, now = () => Date.now(), maxBytes = OUTBOX_MAX_BYTES } = {}) {
@@ -682,7 +751,7 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
       };
       // The batch loaded once BigQuery skipped its unreadable rows: recorded
       // beside real failures (loadedSkippingBadRows) but never as a lasting error.
-      const recordSkippedRows = async (name, table, rowCount, error, badRecords, retained) => {
+      const recordSkippedRows = async (name, table, rowCount, error, badRecords, retained, diagnostics = []) => {
         const message = String(error?.message || error).slice(0, 2000);
         const rowError = String(error?.rowErrors?.[0] || '').slice(0, 300);
         const loaded = badRecords == null ? `${rowCount} rows` : `${Math.max(0, rowCount - badRecords)} of ${rowCount} rows`;
@@ -691,7 +760,8 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
         await updateBigQueryOutboxState((s) => {
           s.failedBatches = [...(s.failedBatches || []), { name, table, rows: rowCount, at: config.now(), error: message,
             ...(rowError ? { rowError } : {}), loadedSkippingBadRows: true, badRecords,
-            ...(retained ? { partialBatchRetained: retained } : {}) }].slice(-200);
+            ...(retained ? { partialBatchRetained: retained } : {}),
+            ...(diagnostics.length ? { badRows: diagnostics } : {}) }].slice(-200);
           return s;
         });
       };
@@ -729,9 +799,15 @@ export async function flushBigQueryOutbox({ loader, force = false, maxBatchBytes
               const badRecords = Number(outcome?.badRecords);
               if (Number(outcome?.badRecords) > 0) {
                 if (Buffer.byteLength(text) <= FAILED_KEEP_BYTES) retain = 'batch';
-                else if ((keptLines = rejectedLines(text, error.rowErrors))) retain = 'rows';
+                else {
+                  keptLines = rejectedLines(text, error.rowErrors);
+                  // Position unknown: keep what fits of the batch rather than nothing.
+                  if (!keptLines) keptLines = Buffer.from(text, 'utf8').subarray(0, FAILED_KEEP_BYTES).toString('utf8');
+                  retain = 'rows';
+                }
               }
-              await recordSkippedRows(name, table, rows.length, error, Number.isFinite(badRecords) && outcome?.badRecords != null ? badRecords : null, retain);
+              await recordSkippedRows(name, table, rows.length, error, Number.isFinite(badRecords) && outcome?.badRecords != null ? badRecords : null, retain,
+                Number(outcome?.badRecords) > 0 ? rejectedDiagnostics(text, error.rowErrors) : []);
               result.skippedBadRows += Number(outcome?.badRecords) || 0;
             } catch (again) {
               if (again?.permanent) {

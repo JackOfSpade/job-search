@@ -123,6 +123,45 @@ export default [{
     assert.match(dedupViewSql('records', { projectId: 'p', datasetId: 'd' }), /PARTITION BY dedup_key/);
   },
 }, {
+  name: 'bigquery: row lines never carry lone surrogates (keys or values, any depth) or U+0000',
+  run() {
+    const bad = '\ud83d';
+    const keyLine = bigQueryRowLine({ dedup_key: 'k', [`a${bad}b`]: 1, nested: [{ [`${bad}`]: { [`x${bad}`]: 'v' } }] });
+    assert.equal(keyLine, '{"dedup_key":"k","a\ufffdb":1,"nested":[{"\ufffd":{"x\ufffd":"v"}}]}');
+    const valueLine = bigQueryRowLine({ dedup_key: 'k', v: `x${bad}y`, deep: { list: [`${bad}`] } });
+    assert.equal(valueLine, '{"dedup_key":"k","v":"x\ufffdy","deep":{"list":["\ufffd"]}}');
+    const nulLine = bigQueryRowLine({ dedup_key: 'k', ['a\u0000b']: 'c\u0000d' });
+    assert.equal(nulLine, '{"dedup_key":"k","a\ufffdb":"c\ufffdd"}');
+    for (const line of [keyLine, valueLine, nulLine]) assert.doesNotMatch(line, /\\u(?:d[89a-f][0-9a-f]{2}|0000)/i);
+    // A valid pair, and text that merely spells an escape, are untouched.
+    const ordinary = { dedup_key: 'k', emoji: '\ud83d\ude00', text: 'a\\u0000b', n: [1, null, true], o: { z: 1, a: 2 } };
+    assert.equal(bigQueryRowLine(ordinary), JSON.stringify(ordinary));
+    assert.equal(bigQueryRowLine(ordinary), '{"dedup_key":"k","emoji":"\ud83d\ude00","text":"a\\\\u0000b","n":[1,null,true],"o":{"z":1,"a":2}}');
+  },
+}, {
+  name: 'bigquery: a load that skips a bad row records where it was (no content) and keeps the row in failed/',
+  async run() {
+    await withOutbox(async (dir) => {
+      const outbox = path.join(dir, 'bigquery-outbox');
+      fs.mkdirSync(path.join(outbox, 'sealed'), { recursive: true });
+      const good = JSON.stringify({ dedup_key: 'k1', v: 'ok' });
+      const bad = JSON.stringify({ dedup_key: 'k2', ['\ud83dk']: 'secret-text', v: 'a\u0000b' });
+      const name = 'records__2026-12-14T00-00-00-000Z__diag.ndjson';
+      fs.writeFileSync(path.join(outbox, 'sealed', name), `${good}\n${bad}\n`);
+      const rowErrors = [`JSON parsing error in row starting at position ${Buffer.byteLength(good) + 1}: Unexpected token`];
+      const loader = { async load({ maxBadRecords }) {
+        if (!maxBadRecords) throw Object.assign(new Error('too many errors'), { permanent: true, rowErrors });
+        return { ok: true, badRecords: 1 };
+      } };
+      await flushBigQueryOutbox({ loader });
+      const entry = (await readBigQueryOutboxState()).failedBatches[0];
+      assert.deepEqual(entry.badRows, [{ line: 1, offset: Buffer.byteLength(good) + 1, length: Buffer.byteLength(bad), codePoints: ['d83d', '0000'] }]);
+      assert.equal(JSON.stringify(entry).includes('secret-text'), false, 'no row content in the state');
+      assert.equal(entry.partialBatchRetained, 'batch');
+      assert.equal(fs.readFileSync(path.join(outbox, 'failed', name), 'utf8'), `${good}\n${bad}\n`);
+    });
+  },
+}, {
   name: 'bigquery: hooks are no-ops until the outbox is configured',
   async run() {
     configureBigQueryOutbox({ root: null });
@@ -898,6 +937,43 @@ export default [{
       assert.equal(fs.readFileSync(file('a.json'), 'utf8'), 'a.json v3, never pushed');
       assert.equal(fs.existsSync(file('b.json')), false);
     });
+  },
+}, {
+  name: 'role-screen verdicts: a replay refreshes usedAt only for rows a day or more old, and writes nothing otherwise',
+  async run() {
+    const { createJobRoleScreenVerdictStore, roleScreenTargetsKey, ROLE_SCREEN_VERDICT_FILE_NAME } = await import('../../shared/electron/ipc/jobRoleScreenVerdicts.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-verdict-touch-'));
+    try {
+      const DAY = 24 * 60 * 60 * 1000;
+      const t0 = 10 * DAY;
+      const file = path.join(dir, ROLE_SCREEN_VERDICT_FILE_NAME);
+      const key = roleScreenTargetsKey(['Engineer']);
+      const store = createJobRoleScreenVerdictStore(dir);
+      for (const title of ['a', 'b', 'c']) await store.record(key, [{ title, outcome: 'match' }], { now: t0 });
+      const usedAt = () => Object.fromEntries(JSON.parse(fs.readFileSync(file, 'utf8')).entries.map(row => [row[0].split('\u0001')[1], row[3]]));
+      assert.deepEqual(usedAt(), { a: t0, b: t0, c: t0 });
+
+      // Within a day: file untouched (same bytes, same inode = not rewritten).
+      const bytes = fs.readFileSync(file, 'utf8');
+      const ino = fs.statSync(file).ino;
+      const got = await store.lookup(key, ['a', 'b', 'c'], { now: t0 + DAY - 1 });
+      assert.deepEqual([...got.keys()].sort(), ['a', 'b', 'c']);
+      assert.equal(fs.readFileSync(file, 'utf8'), bytes);
+      assert.equal(fs.statSync(file).ino, ino);
+
+      // Exactly a day old: refreshed.
+      await store.lookup(key, ['a', 'b', 'c'], { now: t0 + DAY });
+      assert.deepEqual(usedAt(), { a: t0 + DAY, b: t0 + DAY, c: t0 + DAY });
+
+      // Mixed: refresh only b later, then replay all; only the stale ones move.
+      const t1 = t0 + 3 * DAY;
+      await store.lookup(key, ['b'], { now: t1 });
+      assert.deepEqual(usedAt(), { a: t0 + DAY, b: t1, c: t0 + DAY });
+      await store.lookup(key, ['a', 'b', 'c'], { now: t1 + DAY / 2 });
+      assert.deepEqual(usedAt(), { a: t1 + DAY / 2, b: t1, c: t1 + DAY / 2 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   },
 }];
 
