@@ -121,6 +121,9 @@ const keysAreUnique = rows => new Set(rows.map(row => row.dedup_key)).size === r
 const dataRows = client => client.rows.filter(row => row.record_type !== GENERATION_MARKER_TYPE);
 
 // Real screen traffic: a batch with one `now` (ties), a forgotten title, a pending mismatch.
+// A replay refreshes a verdict's use time only when it is a day old (jobRoleScreenVerdicts USED_AT_REFRESH_MS).
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 async function screen(store, targets, now) {
   const targetsKey = roleScreenTargetsKey(targets);
   await store.record(targetsKey, [
@@ -134,7 +137,7 @@ async function screen(store, targets, now) {
 }
 
 async function lookups(store, targetsKey) {
-  return [...(await store.lookup(targetsKey, ['carpenter', 'designer', 'nurse', 'analyst', 'welder'], { now: 1 })).entries()];
+  return [...(await store.lookup(targetsKey, ['carpenter', 'designer', 'nurse', 'analyst', 'welder'], { now: 2 * DAY_MS })).entries()];
 }
 
 
@@ -314,7 +317,7 @@ export default [{
       const store = createJobRoleScreenVerdictStore(sharedRoot, { maxEntries: 6 });
       const first = await screen(store, ['Designer'], 100);
       const second = await screen(store, ['Nurse'], 100);
-      await store.lookup(first, ['designer'], { now: 200 });
+      await store.lookup(first, ['designer'], { now: DAY_MS + 200 });
       // Past the cap: the LRU sort with its tie-breaks reorders and evicts.
       await screen(store, ['Analyst'], 150);
       const before = fs.readFileSync(spec.file, 'utf8');
@@ -356,7 +359,7 @@ export default [{
       // 'designer' disagrees -> forgotten; then saved again -> moves to the end.
       await reopened.record(key, [{ title: 'designer', outcome: 'match' }, { title: 'designer', outcome: 'mismatch', company: 'X' }], { now: 300 });
       await reopened.record(key, [{ title: 'designer', outcome: 'match' }], { now: 301 });
-      await reopened.lookup(key, ['analyst'], { now: 302 });
+      await reopened.lookup(key, ['analyst'], { now: DAY_MS + 302 });
       const text = fs.readFileSync(spec.file, 'utf8');
       assert.equal((await releaseBigQueryRecordSet(spec, options)).outcome, 'pushed');
       const delta = client.rows.slice(firstPush);
@@ -528,7 +531,7 @@ export default [{
       while (!readState(spec).genInProgress && !readState(spec).generation && session < 20) {
         session += 1;
         await openBigQueryRecordSet(spec, options);
-        await createJobRoleScreenVerdictStore(sharedRoot).lookup(key, ['carpenter', 'designer', 'analyst'], { now: 1000 + session });
+        await createJobRoleScreenVerdictStore(sharedRoot).lookup(key, ['carpenter', 'designer', 'analyst'], { now: DAY_MS * session + 1000 });
         // The generation's first quit loads its rows but cannot confirm them.
         const liveBytes = roleScreenVerdictCodec.decode(fs.readFileSync(spec.file, 'utf8')).reduce((sum, record) => sum + Buffer.byteLength(record.text), 0);
         client.failPresent = readState(spec).deltaBytesSinceGen > 2 * liveBytes ? () => new Error('timeout') : null;
