@@ -204,3 +204,21 @@ export function createCoordinatorSavingsRecorder(ctx) {
 
   return { recordPage, recordSighting, recordScreened, summary };
 }
+
+/**
+ * Adds how many hours of postings each platform's walk reached back (run start minus the platform's
+ * window start) to a savings summary, so run telemetry can compare cost per new listing across
+ * rescrape intervals. Platforms without a usable window keep their record unchanged.
+ */
+export function withWalkWindowHours(summary, windowStartFor, collectionStartedAt) {
+  const runStart = Number(collectionStartedAt);
+  if (!summary?.platforms || !Number.isFinite(runStart) || typeof windowStartFor !== 'function') return summary;
+  const platforms = {};
+  for (const [sourceId, entry] of Object.entries(summary.platforms)) {
+    const start = Number(windowStartFor(sourceId));
+    platforms[sourceId] = Number.isFinite(start) && runStart >= start
+      ? { ...entry, windowHours: Math.round((runStart - start) / 3600000) }
+      : entry;
+  }
+  return { ...summary, platforms };
+}

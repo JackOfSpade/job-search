@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withWalkWindowHours } from '../../apps/job-search/electron/ipc/jobs/coordinatorSavings.js';
 import { configureBigQueryOutbox, flushBigQueryBuffer } from '../../shared/electron/bigquery/bigQueryOutbox.js';
 import { BIGQUERY_TABLES } from '../../shared/electron/bigquery/bigQueryTables.js';
 import {
@@ -213,5 +214,25 @@ export default [{
     assert.ok(handlers.indexOf('runTelemetry.finish(', finallyAt) > finallyAt, 'the row is written as the call ends, however it ends');
     const worker = fs.readFileSync(path.join(REPO, 'shared/electron/ipc/claudeTaskWorker.js'), 'utf8');
     assert.ok(/recordUsage: \(row\) => \{\s*\/\/[^\n]*\n\s*noteAiUsageForRunTelemetry\(row\);/.test(worker));
+  },
+}, {
+  name: 'run telemetry: each platform records the hours its walk reached back, so cost per new listing can be compared across rescrape intervals',
+  run() {
+    const HOUR = 3600000;
+    const runStart = 1800000000000;
+    const savings = withWalkWindowHours(
+      { platforms: { glassdoor: { resultsPagesActual: 4, detailActual: 30 }, linkedin: { resultsPagesActual: 2, detailActual: 0 }, dice: { resultsPagesActual: 1, detailActual: 0 } } },
+      id => ({ glassdoor: runStart - 25 * HOUR, linkedin: runStart - 49.4 * HOUR, dice: runStart + HOUR })[id],
+      runStart,
+    );
+    assert.equal(savings.platforms.glassdoor.windowHours, 25);
+    assert.equal(savings.platforms.linkedin.windowHours, 49);
+    assert.equal(Object.hasOwn(savings.platforms.dice, 'windowHours'), false, 'a window starting after the run has no hours');
+    const stats = runPlatformStats({ platformIds: ['glassdoor', 'linkedin'], savings });
+    assert.equal(stats.glassdoor.windowHours, 25);
+    assert.equal(stats.glassdoor.detailLoads, 30);
+    assert.equal(stats.linkedin.windowHours, 49);
+    assert.equal(withWalkWindowHours(null, () => 0, runStart), null);
+    assert.equal(runPlatformStats({ platformIds: ['glassdoor'], savings: { platforms: { glassdoor: { resultsPagesActual: 4 } } } }).glassdoor.windowHours, undefined);
   },
 }];

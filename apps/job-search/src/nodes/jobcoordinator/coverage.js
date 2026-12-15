@@ -74,7 +74,12 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
   const memberPending = memberPendingCoverage(pending, snapshot, local);
   if (!memberPending || !memberData) return null;
   const patch = buildSourceCoverageCommitPatch(memberData, { ...memberPending, knownSourceIds: ALL_JOB_SOURCE_IDS }, memberId);
-  if (fullCollection && completion) {
+  // A platform the member asked for that neither finished nor was skipped keeps its own bookmark
+  // behind, so the hub anchors must not claim a full collection.
+  const accounted = new Set([...memberPending.completedSourceIds, ...memberPending.skippedSourceIds]);
+  const unaccounted = memberPending.participatingSourceIds.some(sourceId => !accounted.has(sourceId));
+  const advanceHub = Boolean(fullCollection && completion) && !unaccounted;
+  if (advanceHub) {
     const completedAt = later(memberData.lastCompletedRunAt, completion.collectionCompletedAt);
     if (completedAt != null) patch.lastCompletedRunAt = completedAt;
     const startedAt = later(
@@ -92,11 +97,14 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
   // The collection facts come from the run's staged record; a disposition it did not save is
   // 'full' only when a full collection's completion was staged, otherwise it stays 'unknown'.
   // A staged 'full' that this commit did not treat as full is not asserted.
+  const heldBack = Boolean(fullCollection && completion) && unaccounted;
   const stagedDisposition = memberPending.collectionDisposition
     || (COLLECTION_DISPOSITIONS.has(completion?.collectionDisposition) ? completion.collectionDisposition : null);
-  const collectionDisposition = stagedDisposition === 'full' && !fullCollection
-    ? 'unknown'
-    : stagedDisposition || (fullCollection && completion ? 'full' : 'unknown');
+  const collectionDisposition = heldBack
+    ? 'unfinished-sources'
+    : stagedDisposition === 'full' && !fullCollection
+      ? 'unknown'
+      : stagedDisposition || (fullCollection && completion ? 'full' : 'unknown');
   const collectionStartedAt = normalizeCompletionTimestamp(completion?.collectionStartedAt)
     ?? normalizeCompletionTimestamp(memberPending.collectionStartedAt);
   const collectionCompletedAt = normalizeCompletionTimestamp(completion?.collectionCompletedAt)
@@ -105,7 +113,7 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
   Object.assign(patch, jobSearchDateDiagnosticPatch(memberData, {
     event: 'finalization',
     runId: memberPending.runId || null,
-    reason: fullCollection && completion ? 'completion-committed' : fullCollection ? 'missing-pending-completion' : 'partial-collection',
+    reason: heldBack ? 'partial-collection' : fullCollection && completion ? 'completion-committed' : fullCollection ? 'missing-pending-completion' : 'partial-collection',
     nextData: { ...memberData, ...patch },
     ...(collectionKnown ? {
       searchResult: {

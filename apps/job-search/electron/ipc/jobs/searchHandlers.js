@@ -31,7 +31,7 @@ import { currentJobAnalysisOperationAuthority, jobAnalysisOperationAuthorityRece
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
 import { normalizeJobPreferencePlan, screenJobRolesByTitle } from '../../../../../shared/electron/ipc/jobPreferences.js';
 import { createListingStreamEmitter, sendListingsToStream } from './listingStreamEmitter.js';
-import { createCoordinatorSavingsRecorder } from './coordinatorSavings.js';
+import { createCoordinatorSavingsRecorder, withWalkWindowHours } from './coordinatorSavings.js';
 import { compactSearchResult } from './searchResultPayload.js';
 import { createSearchResultTransfer, takeSearchResultJobsChunk } from './searchResultTransfer.js';
 import { archiveDetailReusePlatforms, createListingArchiveRun } from './listingArchive.js';
@@ -4913,7 +4913,10 @@ export function registerSearchHandlers(ctx) {
       // set rather than the narrower loginBlockedSourceIds preflight subset.
       hasUnfinishedSources: finalGatingSourceIds.size > 0,
       // Shown on the Coordinator only once every source finished.
-      coordinatorSavings: { ...savings.summary({ complete: finalGatingSourceIds.size === 0 && collectionDisposition !== 'user-finished-partial' }), archive: archiveSummary },
+      coordinatorSavings: withWalkWindowHours(
+        { ...savings.summary({ complete: finalGatingSourceIds.size === 0 && collectionDisposition !== 'user-finished-partial' }), archive: archiveSummary },
+        postedSinceFor, collectionStartedAt,
+      ),
       intentionallyUnfinishedSourceIds,
       sourceSearchWindows: activeSourceSearchWindows,
       completedSourceIds,

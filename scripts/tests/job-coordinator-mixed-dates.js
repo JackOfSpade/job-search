@@ -213,4 +213,34 @@ export default [
       assert.equal(dropsOf(together, 'F', ctx)[2], false, JSON.stringify(memberOutcomeFor(rows[2], ctx, together.outcomes)));
     },
   },
+  {
+    name: 'hub anchors: a full collection with every participating platform completed advances lastCompletedRunAt',
+    async run() {
+      const data = { careerSnapshotId: SNAP('B'), ...bookmarked({ linkedin: mark(4, 3), dice: mark(4, 3) }, { enabledSourceIds: ['linkedin', 'dice'], lastCompletedRunAt: daysAgo(3) }) };
+      const snapshot = { memberId: 'B', careerSnapshotId: SNAP('B'), enabledSourceIds: ['linkedin', 'dice'], queries: ['data analyst'], searchWindow: { startTimestamp: NOW.getTime() - HOUR } };
+      const pending = { runId: 'run-2', collectionStartedAt: NOW.getTime() - HOUR, collectionCompletedAt: NOW.getTime(), completedSourceIds: ['linkedin', 'dice'], sourceQueryProgress: {}, readKeysBySource: {}, walkCompleteSourceIds: ['linkedin', 'dice'] };
+      const patch = buildMemberCoveragePatch({ memberData: data, memberId: 'B', snapshot, local: { locationKey: 'Austin, TX', readContextKey: '' }, pending, completion: { collectionCompletedAt: NOW.getTime(), collectionStartedAt: NOW.getTime() - HOUR }, fullCollection: true });
+      assert.equal(patch.lastCompletedRunAt, NOW.getTime());
+      assert.equal(patch.lastSearchCoverageStartedAt, NOW.getTime() - HOUR);
+      assert.deepEqual(patch.searchWindow, snapshot.searchWindow);
+      const last = patch.jobSearchDateDiagnostics.at(-1);
+      assert.equal(last.reason, 'completion-committed');
+    },
+  },
+  {
+    name: 'hub anchors: a participating platform neither completed nor skipped holds the hub anchors, completed bookmarks still advance',
+    async run() {
+      const data = { careerSnapshotId: SNAP('B'), ...bookmarked({ linkedin: mark(4, 3), dice: mark(4, 3) }, { enabledSourceIds: ['linkedin', 'dice'], lastCompletedRunAt: daysAgo(3), searchWindow: { startTimestamp: daysAgo(4) } }) };
+      const snapshot = { memberId: 'B', careerSnapshotId: SNAP('B'), enabledSourceIds: ['linkedin', 'dice'], queries: ['data analyst'], searchWindow: { startTimestamp: NOW.getTime() - HOUR } };
+      const pending = { runId: 'run-3', collectionStartedAt: NOW.getTime() - HOUR, collectionCompletedAt: NOW.getTime(), completedSourceIds: ['linkedin'], sourceQueryProgress: {}, readKeysBySource: {}, walkCompleteSourceIds: ['linkedin'] };
+      const patch = buildMemberCoveragePatch({ memberData: data, memberId: 'B', snapshot, local: { locationKey: 'Austin, TX', readContextKey: '' }, pending, completion: { collectionCompletedAt: NOW.getTime(), collectionStartedAt: NOW.getTime() - HOUR }, fullCollection: true });
+      assert.equal(Object.hasOwn(patch, 'lastCompletedRunAt'), false);
+      assert.equal(Object.hasOwn(patch, 'lastSearchCoverageStartedAt'), false);
+      assert.equal(Object.hasOwn(patch, 'searchWindow'), false);
+      assert.equal(patch.sourceCoverage.linkedin.completedAt, NOW.getTime(), 'completed platform bookmark advances');
+      const last = patch.jobSearchDateDiagnostics.at(-1);
+      assert.equal(last.reason, 'partial-collection');
+      assert.equal(last.collectionDisposition, 'unfinished-sources');
+    },
+  },
 ];

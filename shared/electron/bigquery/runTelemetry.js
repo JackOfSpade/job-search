@@ -123,6 +123,8 @@ export function runPlatformStats({ platformIds = [], search = null, savings = nu
       pagesWalked: countOrNull(source.pagesWalked),
       resultsPages: countOrNull(page.resultsPagesActual),
       detailLoads: countOrNull(page.detailActual),
+      // Hours of postings this platform's walk reached back, for cost per new listing against the rescrape interval.
+      windowHours: countOrNull(page.windowHours),
       windowDropped: countOrNull(source.windowDropped),
       alreadyReadSkipped: countOrNull(source.alreadyReadSkipped),
       readElsewhereSkipped: countOrNull(source.readElsewhereSkipped),
