@@ -14,6 +14,7 @@ import {
 import { applicationListingKeys } from '../../../../shared/src/utils/applicationBundleIdentity.js';
 import { ensureDirectoryWithinRoot } from '../../../../shared/electron/utils/pathSafety.js';
 import { applicationVariantAttrsForJob, registerPendingApplicationWorkspace, targetPageCountForJob } from './jobApplication.js';
+import { recordReuseAction, recordReuseLookup, recordResumeCheckMark } from '../../../../shared/electron/ipc/resumeReuseDiagnostics.js';
 import { buildResumeDocument } from './resumeHtml.js';
 import { resolveApplicationPdfPaths } from './applicationPdfFileNames.js';
 import {
@@ -75,7 +76,8 @@ async function donorDocument(dir) {
   return entry;
 }
 
-async function eligibleDonors(canvas, job, careerSnapshotId, { donorJobId = null } = {}) {
+async function eligibleDonors(canvas, job, careerSnapshotId, { donorJobId = null, excluded = {} } = {}) {
+  const bump = key => { excluded[key] = (excluded[key] || 0) + 1; };
   const wanted = {
     careerSnapshotId, rulesDigest: resumeRulesDigest(), legacyRulesDigest: resumeRulesDigest({ includeCoverRules: true }),
     variantAttrs: applicationVariantAttrsForJob(job), targetPageCount: targetPageCountForJob(job),
@@ -98,19 +100,21 @@ async function eligibleDonors(canvas, job, careerSnapshotId, { donorJobId = null
         importedAt: bundle.importedAt, resumeText, main, dir, record,
         checked, checkedAt: checked ? record.checked.at : null,
       });
-    } catch { /* a donor whose folder cannot be read is skipped */ }
+    } catch { bump('unreadable'); /* a donor whose folder cannot be read is skipped */ }
   }
   const donors = [];
-  for (const donor of dropSupersededResumes(saved)) {
+  const kept = dropSupersededResumes(saved);
+  excluded.superseded = (excluded.superseded || 0) + (saved.length - kept.length);
+  for (const donor of kept) {
     if (donorJobId && donor.donorJobId !== donorJobId) continue;
-    if (!isReuseEligible(donor.record.reuseStamp, wanted, { checked: donor.checked })) continue;
-    if (donor.listingKeys.some(key => ownKeys.has(key))) continue;
+    if (!isReuseEligible(donor.record.reuseStamp, wanted, { checked: donor.checked })) { bump('ineligibleStamp'); continue; }
+    if (donor.listingKeys.some(key => ownKeys.has(key))) { bump('sameListing'); continue; }
     try {
       const pdfPath = resolveApplicationPdfPaths(donor.dir, '').resume;
       const pdfStat = await fs.promises.lstat(pdfPath);
       if (!pdfStat.isFile() || pdfStat.isSymbolicLink()) continue;
       donors.push({ ...donor, pdfPath });
-    } catch { /* a donor without its PDF cannot be copied */ }
+    } catch { bump('noPdf'); /* a donor without its PDF cannot be copied */ }
   }
   return donors;
 }
@@ -130,10 +134,25 @@ async function defaultRunCheck({ prompt, signal }) {
 export function createResumeReuseHandlers(deps) {
   const runCheck = deps.runCheck || defaultRunCheck;
 
-  async function findReusableResume(_event, { canvasFilePath, job, careerSnapshotId } = {}) {
+  async function findReusableResume(_event, args = {}) {
+    const startedAt = Date.now();
+    const excluded = {};
+    let outcome = 'error';
+    let donorCount = 0;
+    try {
+      const result = await lookupReusableResume(args, excluded, count => { donorCount = count; });
+      outcome = result.candidate ? 'candidate' : 'none';
+      return result;
+    } finally {
+      recordReuseLookup({ listingKey: applicationListingKeys(args.job || {})[0], outcome, donorCount, excluded, ms: Date.now() - startedAt });
+    }
+  }
+
+  async function lookupReusableResume({ canvasFilePath, job, careerSnapshotId } = {}, excluded, setDonorCount) {
     const canvas = await deps.resolveCanvasProject(canvasFilePath);
     if (typeof careerSnapshotId !== 'string' || !careerSnapshotId) return { candidate: null };
-    const donors = await eligibleDonors(canvas, job, careerSnapshotId);
+    const donors = await eligibleDonors(canvas, job, careerSnapshotId, { excluded });
+    setDonorCount(donors.length);
     if (!donors.length) return { candidate: null };
     // A snapshot id names immutable content, so its text is loaded once.
     if (!careerTextCache.has(careerSnapshotId)) {
@@ -147,6 +166,20 @@ export function createResumeReuseHandlers(deps) {
   }
 
   async function reuseSavedResume(event, args = {}, signal = null) {
+    const startedAt = Date.now();
+    const action = { kind: args.useAnyway ? 'use-anyway' : 'ai-check', outcome: 'error', reason: 'error', checkedDonor: false };
+    try {
+      const result = await runReuseSavedResume(event, args, signal);
+      action.outcome = result.reused ? 'reused' : 'refused';
+      action.reason = result.reused ? 'copied' : result.reason;
+      action.checkedDonor = !!result.donor?.checked;
+      return result;
+    } finally {
+      recordReuseAction({ ...action, ms: Date.now() - startedAt });
+    }
+  }
+
+  async function runReuseSavedResume(event, args = {}, signal = null) {
     const { canvasFilePath, careerSnapshotId, donorJobId = null, useAnyway = false } = args;
     const canvas = await deps.resolveCanvasProject(canvasFilePath);
     const frozen = deps.validateReuseJobAuthority({ job: args.job, resolutionId: args.resolutionId });
@@ -221,7 +254,7 @@ export function createResumeReuseHandlers(deps) {
         jobListingPath: staged.jobListingPath, scrapedListingPath: staged.scrapedListingPath, generationAuditPath: staged.generationAuditPath,
         generationLogPath: null,
         resumePdfPageCount: Number.isSafeInteger(pageCount) && pageCount > 0 ? pageCount : null,
-        generationAuditJobId: jobId, generationAuditRequired: false, careerSnapshotId, skipEditLog: true,
+        generationAuditJobId: jobId, generationAuditRequired: false, careerSnapshotId, skipEditLog: true, reusedFrom,
         attemptId: `reuse-${jobId}`,
         cleanupOnDiscard: true, cleanupOnSaveFailure: true,
         onSuccessfulSave: async ({ dir: savedOutputDir } = {}) => {
@@ -267,7 +300,9 @@ export function createResumeReuseHandlers(deps) {
 
   async function getResumeCheck(_event, { canvasFilePath, jobId } = {}) {
     const found = await savedResume(canvasFilePath, jobId);
-    return { available: !!found, checked: !!found && found.record.checked?.textSha256 === found.textSha256 };
+    const checked = !!found && found.record.checked?.textSha256 === found.textSha256;
+    recordResumeCheckMark({ op: 'get', checked });
+    return { available: !!found, checked };
   }
 
   async function setResumeChecked(_event, { canvasFilePath, jobId, checked } = {}) {
@@ -278,6 +313,7 @@ export function createResumeReuseHandlers(deps) {
       ? { ...found.receipt, keptResume: { ...found.receipt.keptResume, checked: mark } }
       : { ...found.receipt, checked: mark };
     await deps.writeReceipt(found.canvas.canvasRoot, receipt);
+    recordResumeCheckMark({ op: 'set', checked: !!mark });
     return { available: true, checked: !!mark };
   }
 

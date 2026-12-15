@@ -42,6 +42,8 @@ export function buildFilterSummaryMarkdown(payload = {}) {
     guidance = 'All currently retained report sections and event lines are selected — no filter-code reduction was applied. The complete sanitized final application-output projection is included while available, so résumé and cover-letter quality can be reviewed; it never reads artifact paths or raw career source. Copy and Save to file use the same uncapped rendering policy and content scope; their separately generated snapshots can differ in timestamps or live state. Copy writes its snapshot to an app-managed file and clipboards a path pointer to it; Save to file opens a save dialog to a location you choose. This does not restore history from an earlier app process.';
   } else if (includesApplicationOutput) {
     guidance = 'APPOUTPUT selects the complete, sanitized final application-output projection still retained in this app process. It never reads artifact paths or raw career source.';
+  } else if (reportFilterCodes(filterCode).includes('REUSE')) {
+    guidance = 'REUSE selects the process-local résumé-reuse counts (lookups, excluded donors, AI checks, use-anyway copies, checked-mark access). It holds no job text, company or title.';
   } else if (stats && Number(stats.eventsShown) === Number(stats.eventsTotal) && omittedSections.length === 0) {
     guidance = 'Filter code applied, but it did not remove any currently captured event lines.';
   } else {

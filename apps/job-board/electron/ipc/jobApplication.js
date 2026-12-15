@@ -367,7 +367,7 @@ export function registerPendingApplicationWorkspace({
   attemptId = null, cleanupOnDiscard = true, applicationRoot = null,
   artifactData = {}, cleanupOnSaveFailure = true, onBeforeSave = null, onBeforeDiscard = null,
   onSuccessfulSave = null, onBeforeSuccessfulCleanup = null, onAfterSuccessfulCleanup = null, onSaveFailure = null,
-  skipEditLog = false,
+  skipEditLog = false, reusedFrom = null,
 } = {}) {
   if (typeof workDir !== 'string' || !workDir.trim()
     || typeof resumeHtmlPath !== 'string' || !resumeHtmlPath.trim()
@@ -479,6 +479,7 @@ export function registerPendingApplicationWorkspace({
     saveInFlight: false,
     cleanupInFlight: false,
     skipEditLog: skipEditLog === true,
+    reusedFrom: reusedFrom && typeof reusedFrom === 'object' ? reusedFrom : null,
     workspaceIdentity,
     artifactSha256,
     // Only trusted main-process generation/import code can register this
@@ -2745,6 +2746,7 @@ export function registerJobApplicationHandlers() {
           root: app.getPath('userData'), workspaceDir: dir, html: generatedHtml,
           posting: jobListingData?.toString('utf8') || '', appVersion: app.getVersion(),
           careerSnapshotId: pending.careerSnapshotId,
+          reusedFrom: pending.reusedFrom,
         });
       } catch (error) {
         logger.warn(`[JobApplication] Could not record generated application edit evidence: ${error?.message || error}`);

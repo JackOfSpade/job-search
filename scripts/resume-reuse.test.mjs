@@ -12,7 +12,7 @@ import {
 import {
   contentHash, localAiHandoffReceiptsRoot, readVerifiedSavedApplicationBundles, resolveCanvasProject,
 } from '../shared/electron/ipc/savedApplicationReceipts.js';
-import { logBundleEditNotes, logReusedBaseline, logSavedBundle } from '../apps/job-board/electron/ipc/applicationEditLog.js';
+import { improvementStatus, logBundleEditNotes, logReusedBaseline, logSavedBundle, recurringEditSections, reusedPairsSinceSession } from '../apps/job-board/electron/ipc/applicationEditLog.js';
 
 const SNAP = 'a'.repeat(64);
 const base = { careerSnapshotId: SNAP, rulesDigest: resumeRulesDigest(), variantAttrs: 'data-print="dual-pdf"', targetPageCount: 1 };
@@ -214,5 +214,41 @@ test('a reused copy enters the improvement log only once it is edited or noted',
     await logReusedBaseline({ root, workspaceDir: noted, html: html('Ran ops'), posting: 'p', appVersion: '1' });
     await logBundleEditNotes({ root, workspaceDir: noted, editNotes: 'too short' });
     assert.equal(state().pairs.at(-1).editNotes, 'too short');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a reused pair carries its donor and never counts toward due, recurrence or the counter', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reuse-prov-')));
+  const html = text => `<html><body><div data-ic-document-panel="resume"><main class="page"><p>${text}</p></main></div></body></html>`;
+  const state = () => JSON.parse(fs.readFileSync(path.join(root, 'application-improvement', 'state.json'), 'utf8'));
+  try {
+    for (let i = 0; i < 6; i++) {
+      const workspaceDir = path.join(root, `job-${i}`);
+      const reusedFrom = { jobId: `donor-${i}`, company: `Acme ${i}`, title: 'Engineer' };
+      await logReusedBaseline({ root, workspaceDir, html: html('Built APIs'), posting: 'p', appVersion: '1', reusedFrom });
+      assert.deepEqual(state().reusedBaselines.at(-1).reusedFrom, reusedFrom);
+      const before = state().countSinceSession || 0;
+      const pair = await logSavedBundle({ root, workspaceDir, html: html(`Built REST APIs ${i}`) });
+      assert.equal(pair.reused, true);
+      assert.deepEqual(pair.reusedFrom, reusedFrom);
+      assert.deepEqual(state().pairs.at(-1).reusedFrom, reusedFrom);
+      assert.equal(state().countSinceSession || 0, before);
+    }
+    assert.equal(state().countSinceSession || 0, 0);
+    assert.equal(state().pairs.length, 6);
+    assert.deepEqual(recurringEditSections(state()), []);
+    assert.equal(reusedPairsSinceSession(state()).length, 6);
+    const status = await improvementStatus(root);
+    assert.equal(status.count, 0);
+    assert.equal(status.bundlesSinceSession, 0);
+    assert.equal(status.due, false);
+    assert.equal(status.earlyDue, false);
+    assert.deepEqual(status.recurring, []);
+    assert.equal(status.reusedEdits.count, 6);
+    const first = status.reusedEdits.pairs.find(item => item.jobId === 'donor-0');
+    assert.equal(first.company, 'Acme 0');
+    assert.equal(first.title, 'Engineer');
+    assert.equal(first.id, state().pairs[0].id);
+    assert.ok(first.diffs > 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

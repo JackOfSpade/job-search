@@ -384,6 +384,13 @@ export const CODE_DEFINITIONS = {
     description: 'Complete, sanitized in-memory projection of final cover-letter and résumé output so prose quality can be reviewed. Included automatically in FULL; this narrow code selects it directly. It never reads artifact paths, raw career source, hidden files, or job-listing text. Use while the output is still available in this app process.',
   },
 
+  REUSE: {
+    label: 'Résumé Reuse',
+    description: 'Process-local counts for the saved-résumé reuse feature: free lookups per job card (distinct listings), donors excluded by reason, AI checks and their outcomes, use-anyway copies and checked-mark reads/writes. Included automatically in FULL. Counts, reason codes, durations and short hashed listing keys only; no job text, company or title.',
+    logFilter: line => /resume-reuse|reuse-saved-resume|find-reusable-resume|reuse/i.test(line),
+    excludeSections: HEAVY_DUMP_SECTIONS,
+  },
+
   APPCITE: {
     label: 'Application Citation Flow',
     description: 'Bounded counts of career-cited paragraphs at draft and completion checks, exposing lost citation bindings without prose, quotes, IDs or paths. Included automatically in FULL.',

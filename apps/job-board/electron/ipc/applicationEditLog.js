@@ -281,8 +281,18 @@ function sinceSession(state) {
 function livePairsSinceSession(state) {
   const since = sinceSession(state);
   return (state?.pairs || [])
-    .filter(pair => !pair.supersededAt && Date.parse(pair.generatedAt) >= since)
+    .filter(pair => !pair.reused && !pair.supersededAt && Date.parse(pair.generatedAt) >= since)
     .sort((left, right) => String(left.generatedAt).localeCompare(String(right.generatedAt)));
+}
+
+/** Non-superseded reused pairs since the last session with at least one content edit, oldest first. */
+export function reusedPairsSinceSession(state) {
+  const since = sinceSession(state);
+  return (state?.pairs || [])
+    .filter(pair => pair.reused && !pair.supersededAt && Date.parse(pair.generatedAt) >= since)
+    .sort((left, right) => String(left.generatedAt).localeCompare(String(right.generatedAt)))
+    .map(pair => ({ pair, diffs: editDiffs(pair.generated, pair.saved) }))
+    .filter(entry => entry.diffs.length > 0);
 }
 
 /** Non-superseded pairs since the last session with at least one content edit, oldest first. */
@@ -365,7 +375,9 @@ export function reviewableBundleCount(state, editedPairs = null) {
   const editedIds = Array.isArray(editedPairs) ? new Set(editedPairs.map(({ pair }) => pair.id)) : null;
   const hasContentEdit = pair => (editedIds ? editedIds.has(pair.id) : editDiffs(pair.generated, pair.saved).length > 0);
   const ids = new Set();
+  const reusedIds = new Set((state?.pairs || []).filter(pair => pair.reused).map(pair => pair.id));
   for (const pair of state?.pairs || []) {
+    if (pair.reused) continue;
     if (!(Date.parse(pair.generatedAt) >= since)) continue;
     if (pair.supersededAt) { if (pair.supersededReason === 'same-build') ids.add(pair.id); continue; }
     if (hasEditNotes(pair) || hasContentEdit(pair)) ids.add(pair.id);
@@ -376,7 +388,7 @@ export function reviewableBundleCount(state, editedPairs = null) {
   const modelChangedAt = Date.parse(state?.modelChangedAt);
   const summariesSince = Number.isFinite(modelChangedAt) ? Math.max(since, modelChangedAt) : since;
   for (const row of state?.summaries || []) {
-    if (!(Date.parse(row.at) >= summariesSince)) continue;
+    if (!(Date.parse(row.at) >= summariesSince) || reusedIds.has(row.id)) continue;
     if (EDIT_OPS.has(row.op) || (row.op === 'regenerated' && row.reason === 'same-build')) ids.add(row.id);
   }
   return ids.size;
@@ -433,7 +445,7 @@ const MAX_REUSED_BASELINES = 30;
  * A reused résumé is not a generation, so it is not a pair yet. Its text is kept
  * so that a later edit or note has a baseline, and becomes a pair only then.
  */
-export async function logReusedBaseline({ root, workspaceDir, html, posting, appVersion, careerSnapshotId = null }) {
+export async function logReusedBaseline({ root, workspaceDir, html, posting, appVersion, careerSnapshotId = null, reusedFrom = null }) {
   return serialize(async () => {
     const state = await alignModel(root, await read(root));
     const workspaceId = idFor(workspaceDir);
@@ -446,6 +458,8 @@ export async function logReusedBaseline({ root, workspaceDir, html, posting, app
     state.reusedBaselines = [...(state.reusedBaselines || []).filter(item => item.workspaceId !== workspaceId), {
       workspaceId, posting: String(posting || ''), generated: documentSnapshot(html), generatedAt: at,
       appVersion: String(appVersion || ''), careerSnapshotId,
+      reusedFrom: reusedFrom && typeof reusedFrom === 'object'
+        ? { jobId: String(reusedFrom.jobId || ''), company: String(reusedFrom.company || ''), title: String(reusedFrom.title || '') } : null,
     }].slice(-MAX_REUSED_BASELINES);
     await write(root, prune(state));
   });
@@ -462,8 +476,9 @@ function promoteReusedBaseline(state, baseline) {
     ...baseline, id: crypto.randomUUID(), saved: baseline.generated, savedAt: baseline.generatedAt,
     build: null, modelLabel: state.modelLabel, careerSourceFrozenAt: null, letterRemoved: false, reused: true,
   };
+  pair.reusedFrom = baseline.reusedFrom || null;
   state.pairs.push(pair);
-  state.countSinceSession = (state.countSinceSession || 0) + 1;
+  // A reused pair is not a generation: it never raises the counter.
   dropReusedBaseline(state, baseline.workspaceId);
   return pair;
 }
@@ -691,7 +706,15 @@ export async function improvementStatus(root) {
     // A damaged watch list must not hide the counter; the session CLI reports the parse error itself.
     const watchlist = await watchlistStatus(root).catch(() => ({ unreadable: true }));
     const unmatchedSaves = (state.unmatchedSaves || []).length;
-    return { count, bundlesSinceSession: state.countSinceSession || 0, unmatchedSaves, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
+    const reusedEntries = reusedPairsSinceSession(state);
+    const reusedEdits = {
+      count: reusedEntries.length,
+      pairs: reusedEntries.map(({ pair, diffs }) => ({
+        id: pair.id, jobId: pair.reusedFrom?.jobId ?? null, company: pair.reusedFrom?.company ?? null,
+        title: pair.reusedFrom?.title ?? null, diffs: diffs.length,
+      })),
+    };
+    return { reusedEdits, count, bundlesSinceSession: state.countSinceSession || 0, unmatchedSaves, due: count >= SESSION_DUE_COUNT, earlyDue: recurring.length > 0, recurring, modelLabel: state.modelLabel, generationGate, careerDataHistory, watchlist };
   });
 }
 
@@ -739,6 +762,7 @@ export async function refreshFrozenRegressionSet(root, { add = [], drop = [] } =
       const pair = state.pairs.find(item => item.id === id);
       if (!pair) throw new Error(`Frozen regression set: cannot add ${id}, it is not a retained pair.`);
       if (keptIds.has(id)) throw new Error(`Frozen regression set: cannot add ${id}, it is already in the frozen set.`);
+      if (pair.reused) throw new Error(`Frozen regression set: cannot add ${id}, it is a reused résumé, not a generation.`);
       keptIds.add(id);
       added.push(structuredClone(pair));
     }

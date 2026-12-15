@@ -44,6 +44,8 @@ import { buildJobCoordinatorReport, collectJobCoordinatorStreamEvidence } from '
 import { buildOfficialPostingSnapshot } from './bugReport/officialPostingSnapshot.js';
 import { buildOfficialPostingDiscoveryMarkdown } from './officialPostingDiscoveryDiagnostics.js';
 import { applicationCitationDiagnosticsMarkdown } from './applicationCitationDiagnostics.js';
+import { reuseDiagnosticsSnapshot } from './resumeReuseDiagnostics.js';
+import { buildResumeReuseMarkdown, codeIncludesResumeReuse } from './bugReport/resumeReuse.js';
 import { applicationCorrectionDiagnosticsMarkdown, applicationRejectionTextRows } from './applicationCorrectionDiagnostics.js';
 import { buildApplicationRejectionTextMarkdown, codeIncludesApplicationRejections } from './bugReport/applicationRejections.js';
 import { claudePauseDiagnosticsMarkdown } from './claudePauseDiagnostics.js';
@@ -2647,6 +2649,12 @@ export function generateMarkdown(payload, reportWindowId = null, options = {}) {
   }
   const applicationCitationsMarkdown = (isFullReport || reportCodes.has('APPCITE') || reportCodes.has('APPLICATION') || reportCodes.has('APPVALIDATION'))
     ? applicationCitationDiagnosticsMarkdown() : '';
+  let resumeReuseMarkdown = '';
+  if (isFullReport || codeIncludesResumeReuse(reportCode)) {
+    // Job-card count is not cheaply available here, so the coverage line is omitted.
+    try { resumeReuseMarkdown = buildResumeReuseMarkdown(reuseDiagnosticsSnapshot()); }
+    catch { resumeReuseMarkdown = '\n## Résumé Reuse (REUSE)\n- Unavailable: reuse diagnostics could not be rendered.\n'; }
+  }
   const applicationCorrectionsMarkdown = (isFullReport || reportCodes.has('APPCORRECT') || reportCodes.has('APPLICATION') || reportCodes.has('APPVALIDATION'))
     ? applicationCorrectionDiagnosticsMarkdown() : '';
   // The wording behind those cause codes. It quotes generated prose, so it is
@@ -2919,7 +2927,7 @@ ${viewportBlock}
 ${reportBuildMarkdown}
 ${buildAbnormalEndsMarkdown(app.getPath('userData'))}
 ${nativeCrashArtifactsMarkdown(app.getPath('userData'))}
-${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit(), appPaused: isAllClaudeHeld() }) : ''}${(isFullReport || reportCodes.has('CLAUDEWORK')) ? claudeTaskWorkerDiagnosticsMarkdown({ snapshot: claudeTaskWorkerDiagnostics() }) : ''}${(isFullReport || reportCodes.has('AIUSAGE')) ? claudeUsageMarkdown() : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${scrapeSlotsSectionMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
+${buildRendererCrashMarkdown(app.getPath('userData'))}${(isFullReport || reportCodes.has('WSIO') || reportCodes.has('SAVE')) ? workspaceIoDiagnosticsMarkdown() : ''}${(isFullReport || reportCodes.has('PERF')) ? performanceDiagnosticsMarkdown(payload.perf) : ''}${buildFreshnessMarkdown}${pointerProbeMarkdown}${persistedWorkspaceMarkdown}${missingPreviewRelinkMarkdown}${activeTasksMarkdown}${aiConfigMarkdown}${jobsConfigMarkdown}${jobCompletionAssessmentMarkdown}${jobBoardDiagnosticsMarkdown}${jobCompensationMarkdown}${officialPostingMarkdown}${officialPostingDiscoveryMarkdown}${nonApiHandoffMarkdown}${(isFullReport || reportCodes.has('CLAUDEPAUSE')) ? claudePauseDiagnosticsMarkdown({ current: claudeUsageLimit(), appPaused: isAllClaudeHeld() }) : ''}${(isFullReport || reportCodes.has('CLAUDEWORK')) ? claudeTaskWorkerDiagnosticsMarkdown({ snapshot: claudeTaskWorkerDiagnostics() }) : ''}${(isFullReport || reportCodes.has('AIUSAGE')) ? claudeUsageMarkdown() : ''}${pasteHandoffMarkdown}${applicationCitationsMarkdown}${resumeReuseMarkdown}${applicationCorrectionsMarkdown}${applicationRejectionTextMarkdown}${pasteRejectionTraceMarkdown}${applicationOutputMarkdown}${(isFullReport || reportCodes.has('APPLINK')) ? callReportSource('application', 'savedApplicationLinkDiagnosticsMarkdown') || '' : ''}${jobLinkMarkdown}${jobSearchDateHistoryMarkdown}${jobCoordinatorMarkdown}${jobRecoveryOfferMarkdown}${jobRecoveryMarkdown}${issueReporterDraftMarkdown}${jobsPipelineMarkdown}${scrapeSlotsSectionMarkdown}${sessionPersistenceMarkdown}${jobSessionsMarkdown}${verifyTimingMarkdown}${authWindowMarkdown}${(isFullReport || reportCodes.has('BTABS')) ? browserTabRestoreDiagnosticsMarkdown() : ''}${scraperAdaptationMarkdown}${activeEditableMarkdown}${lastSaveErrorMarkdown}${nodeDiagMarkdown}${mediaMarkdown}${imageMarkdown}
 `;
 
   const events = payload.eventLogs || [];
