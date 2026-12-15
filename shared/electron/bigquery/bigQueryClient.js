@@ -17,6 +17,10 @@ import { clearBigQuerySchemaVersions, readBigQuerySchemaVersions, recordBigQuery
 // (scripts/bigquery-dry-run-check.mjs keeps them under half of it).
 export const DEFAULT_MAX_BYTES_BILLED = 1.5 * 1024 ** 3; // 1.5 GiB: runtime reads (board rebuild ~1 GiB, needs headroom)
 export const MANUAL_MAX_BYTES_BILLED = 5 * 1024 ** 3; // 5 GiB: backfill, moves and other manual scripts pass it explicitly.
+// Folder `content` reads: the bound is every folder_files byte in the days read
+// (clustering on store and rel_path is not counted), so it grows with the whole
+// table, about 100 MB a day, while the bill stays with the files asked for.
+export const FOLDER_CONTENTS_MAX_BYTES_BILLED = 50 * 1024 ** 3; // 50 GiB
 
 /**
  * Params for createQueryJob with DATE / TIMESTAMP string values wrapped as

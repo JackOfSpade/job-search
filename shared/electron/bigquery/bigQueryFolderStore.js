@@ -44,6 +44,7 @@ import { FILE_CHUNK_CHARS, fileRows } from './bigQueryMirror.js';
 import { FOLDER_BASE_CACHE, folderBaseCacheName, folderStateFileIn, folderTailName, jobStreamsStore, parseFolderTail } from './bigQueryFolderPaths.js';
 import { createSha256State, digestSha256, serializeSha256, sha256StateFor, updateSha256Async } from './resumableSha256.js';
 import { FOLDER_FILES_TABLE } from './bigQueryTables.js';
+import { FOLDER_CONTENTS_MAX_BYTES_BILLED } from './bigQueryClient.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, openedBigQueryRecordSets, releaseBigQueryRecordSet } from './bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from './roleScreenVerdictRecordSet.js';
 import { createBigQueryReleaseProgress } from './bigQueryReleaseProgress.js';
@@ -290,6 +291,7 @@ WHERE store = @store AND content_sha256 IN UNNEST(@shas)
   AND (${clauses.join('\n    OR ')})
 GROUP BY rel_path, chunk_index, content_sha256`,
     params,
+    maximumBytesBilled: FOLDER_CONTENTS_MAX_BYTES_BILLED,
   };
 }
 
@@ -776,12 +778,12 @@ SELECT rel_path, chunk_index, chunk_count, encoding, content_sha256, size_bytes,
 FROM ${files} WHERE store = @store${forRels ? ' AND rel_path IN UNNEST(@rels)' : ''}`;
 
 function appendContentsQuery(files, store, ranges, shas) {
-  const { query, params } = contentsQuery(files, store, ranges, shas);
+  const { query, ...options } = contentsQuery(files, store, ranges, shas);
   return {
+    ...options,
     query: query
       .replace('SELECT rel_path, chunk_index, content_sha256, ANY_VALUE(content)', 'SELECT rel_path, chunk_index, content_sha256, base_sha256, segment_offset, ANY_VALUE(content)')
       .replace('GROUP BY rel_path, chunk_index, content_sha256', 'GROUP BY rel_path, chunk_index, content_sha256, base_sha256, segment_offset'),
-    params,
   };
 }
 

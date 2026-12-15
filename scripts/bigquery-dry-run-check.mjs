@@ -6,8 +6,8 @@
  *
  * BigQuery checks maximumBytesBilled against that upper bound (before cluster
  * and JSON-path pruning), so this fails when any bound passes half of the
- * runtime cap (DEFAULT_MAX_BYTES_BILLED, 2 GiB): a cap refusal then shows here
- * before it reaches app start. Billed bytes come only from real runs
+ * query's own cap (DEFAULT_MAX_BYTES_BILLED unless it sets one): a cap refusal
+ * then shows here before it reaches app start. Billed bytes come only from real runs
  * (INFORMATION_SCHEMA.JOBS_BY_USER); a dry run cannot show them.
  *
  *   node scripts/bigquery-dry-run-check.mjs [--json]
@@ -29,7 +29,7 @@ import { boardBodyQueries } from '../apps/job-board/electron/ipc/jobs/boardBodyR
 import { runCostCheck, runDailyChecks } from '../shared/electron/bigquery/runTelemetryChecks.js';
 import { readBigQueryUsageRows } from './ai-spend-report.mjs';
 
-export const DRY_RUN_LIMIT_BYTES = DEFAULT_MAX_BYTES_BILLED / 2;
+export const dryRunLimitBytes = options => (options.maximumBytesBilled ?? DEFAULT_MAX_BYTES_BILLED) / 2;
 
 /**
  * A client whose query() only dry-runs and records { name, bytes } for each
@@ -43,7 +43,7 @@ export function dryRunClient(real, results, name, answer = () => []) {
     async query(options) {
       const { bytesProcessed } = await real.query({ ...options, dryRun: true });
       const kind = String(options.query).split('\n')[0].replace(/^--\s*/, '');
-      results.push({ name: `${name}${kind.startsWith('SELECT') ? '' : ` ${kind}`}`, bytes: bytesProcessed });
+      results.push({ name: `${name}${kind.startsWith('SELECT') ? '' : ` ${kind}`}`, bytes: bytesProcessed, limit: dryRunLimitBytes(options) });
       return { rows: answer(options), bytesProcessed };
     },
   };
@@ -53,7 +53,7 @@ export async function dryRunEverything(client = getBigQueryClient()) {
   const results = [];
   const run = async (name, options) => {
     const { bytesProcessed } = await client.query({ ...options, dryRun: true });
-    results.push({ name, bytes: bytesProcessed });
+    results.push({ name, bytes: bytesProcessed, limit: dryRunLimitBytes(options) });
   };
   const appSupport = path.join(os.homedir(), 'Library', 'Application Support');
   const sharedRoot = path.join(appSupport, 'infinite-canvas-shared');
@@ -101,11 +101,11 @@ const isEntryPoint = (() => {
 if (isEntryPoint) {
   configureBigQueryOutbox({ root: null });
   const results = await dryRunEverything();
-  const over = results.filter(result => result.bytes > DRY_RUN_LIMIT_BYTES);
+  const over = results.filter(result => result.bytes > result.limit);
   if (process.argv.includes('--json')) process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
   else for (const { name, bytes } of results) process.stdout.write(`${String(bytes).padStart(14)}  ${(bytes / 1024 ** 2).toFixed(2).padStart(9)} MiB  ${name}\n`);
   if (over.length) {
-    process.stderr.write(`${over.length} quer${over.length === 1 ? 'y' : 'ies'} over the ${DRY_RUN_LIMIT_BYTES / 1024 ** 3} GiB dry-run limit (half the runtime cap)\n`);
+    process.stderr.write(`${over.length} quer${over.length === 1 ? 'y' : 'ies'} over half of the query's bytes cap\n`);
     process.exitCode = 1;
   }
 }

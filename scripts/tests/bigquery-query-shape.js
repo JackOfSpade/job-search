@@ -15,9 +15,9 @@ import { buildBigQueryRow, configureBigQueryOutbox, enqueueBigQueryRows, flushBi
 import { fileRows } from '../../shared/electron/bigquery/bigQueryMirror.js';
 import { BIGQUERY_TABLES, FOLDER_FILES_TABLE, bigQueryTableForRow } from '../../shared/electron/bigquery/bigQueryTables.js';
 import { BigQuery, BigQueryDate, BigQueryTimestamp } from '@google-cloud/bigquery';
-import { bindTypedParams, createBigQueryClient, DEFAULT_MAX_BYTES_BILLED, MANUAL_MAX_BYTES_BILLED } from '../../shared/electron/bigquery/bigQueryClient.js';
+import { bindTypedParams, createBigQueryClient, DEFAULT_MAX_BYTES_BILLED, FOLDER_CONTENTS_MAX_BYTES_BILLED, MANUAL_MAX_BYTES_BILLED } from '../../shared/electron/bigquery/bigQueryClient.js';
 import { LISTING_ARCHIVE_SQL, LISTING_COVERAGE_SQL, onArchiveAppend, queryListingArchive, queryListingCoverage, queryListingCoverageSnapshot } from '../../shared/electron/bigquery/listingArchiveStore.js';
-import { openBigQueryFolder, releaseBigQueryFolder } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
+import { openBigQueryFolder, releaseBigQueryFolder, folderQueries, lazyFolderQueries } from '../../shared/electron/bigquery/bigQueryFolderStore.js';
 import { forgetBigQueryRecordSet, openBigQueryRecordSet, releaseBigQueryRecordSet } from '../../shared/electron/bigquery/bigQueryRecordSet.js';
 import { roleScreenVerdictRecordSetSpec } from '../../shared/electron/bigquery/roleScreenVerdictRecordSet.js';
 import { ROLE_SCREEN_VERDICT_FILE_VERSION } from '../../shared/electron/ipc/jobRoleScreenVerdicts.js';
@@ -399,6 +399,16 @@ export default [{
       assert.deepEqual(loaded('files').map(row => row.store), ['ai-test-runs', 'ai-test-runs']);
       assert.deepEqual(fs.readdirSync(path.join(outbox, 'sealed')).filter(name => !name.startsWith('.')), [], 'nothing left behind');
     });
+  },
+}, {
+  name: 'query shape: folder content reads carry their own cap (their bound grows with the whole table)',
+  async run() {
+    const client = { tableRef: name => name };
+    const spec = { store: 'folder:x/y' };
+    assert.ok(FOLDER_CONTENTS_MAX_BYTES_BILLED > MANUAL_MAX_BYTES_BILLED);
+    assert.equal(folderQueries(client, spec).contents.maximumBytesBilled, FOLDER_CONTENTS_MAX_BYTES_BILLED);
+    assert.equal(lazyFolderQueries(client, spec).contents.maximumBytesBilled, FOLDER_CONTENTS_MAX_BYTES_BILLED);
+    assert.equal(folderQueries(client, spec).versions.maximumBytesBilled, undefined, 'metadata reads keep the default');
   },
 }, {
   name: 'query shape: the client caps runtime reads at 1.5 GiB and a dry run returns its bytes without fetching job metadata',
