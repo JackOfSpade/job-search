@@ -1022,6 +1022,8 @@ export default [
         'fedcba9876543210', // full descending run
         '3456789abcdef012', // an unobserved rotation — same cyclic family
         '890abcdef0123456', // one malformed transition from the cyclic family
+        'a1b2c3d4e5f67890', // letter/digit interleave filler, ascending
+        'f1e2d3c4b5a67890', // letter/digit interleave filler, descending
       ];
       for (const key of placeholders) {
         assert(isPlaceholderIndeedJobKey(key),
@@ -1031,6 +1033,7 @@ export default [
         '2136516a5da5d5e0', 'b36bd069f99d6c51', 'cbf351c41691bab3', '7b94b7c15100eb51',
         'df5300d5ae5f3472', '0dd80eafa128e4d8', '9d7a8b67591b2443', 'ffb46192a788b229',
         'fb535a2465cfa509',
+        'a1b2c3d4e5f67891', // near-miss of the interleave family (tail differs)
       ];
       for (const key of genuine) {
         assert(!isPlaceholderIndeedJobKey(key),

@@ -351,6 +351,7 @@ function ActiveCoordinator({ id, data }) {
           onSolveAll={solveAll.solveAll}
           onStopSolveAll={solveAll.stopSolveAll}
           onFinish={handleFinish}
+          finishing={coordinatorRun.finishing}
         />
       )}
       {hubState === 'done' && (

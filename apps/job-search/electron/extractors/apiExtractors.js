@@ -3175,6 +3175,19 @@ export function isPlaceholderIndeedJobKey(key) {
   // Restrict this near-family tolerance to a 16-character key and require the
   // remaining 15 characters to be an *exact* cyclic run. This is deliberately
   // much narrower than a fuzzy "hex-like" test that could discard a real job.
+  if (k.length === 16 && k.endsWith('7890')) {
+    // Family: interleaved letters/digits filler — letters a..f ascending or
+    // f..a descending at even positions 0-10, digits 1..6 at odd positions,
+    // then tail 7890 (a1b2c3d4e5f67890, f1e2d3c4b5a67890).
+    for (const letters of ['abcdef', 'fedcba']) {
+      let match = true;
+      for (let i = 0; i < 6; i++) {
+        if (k[i * 2] !== letters[i] || k[i * 2 + 1] !== String(i + 1)) { match = false; break; }
+      }
+      if (match) return true;
+    }
+  }
+
   if (k.length !== 16) return false;
   for (let skip = 0; skip < k.length; skip++) {
     for (const expectedDiff of [1, 15]) {

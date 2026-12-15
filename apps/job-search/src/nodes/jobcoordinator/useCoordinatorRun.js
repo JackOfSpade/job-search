@@ -69,6 +69,7 @@ export function useCoordinatorRun({
   const [guard] = useState(createRunOwnershipGuard);
   const admissionRef = useRef(false);
   const finishingRef = useRef(false);
+  const [finishing, setFinishing] = useState(false);
   const [prepStatus, setPrepStatus] = useState(null);
   const [resumeOffer, setResumeOffer] = useState(null);
   // Whether the saved-run peek has answered once: until then a saved run may exist unseen.
@@ -199,6 +200,7 @@ export function useCoordinatorRun({
   const finishRun = useCallback(async ({ reason = 'collected' } = {}) => {
     if (finishingRef.current) return null;
     finishingRef.current = true;
+    setFinishing(true);
     try {
       const node = getNode(id)?.data || {};
       const runId = typeof node.jobRunId === 'string' ? node.jobRunId : '';
@@ -310,6 +312,7 @@ export function useCoordinatorRun({
         : outcome('completed', { runId, resultDisposition: 'collection-only' });
     } finally {
       finishingRef.current = false;
+      setFinishing(false);
     }
   }, [addToast, canvasFilePath, getNode, id, operation, sendListings, updateGlobal, write]);
   useEffect(() => { finishRunRef.current = finishRun; }, [finishRun]);
@@ -1108,7 +1111,7 @@ export function useCoordinatorRun({
 
   return {
     syncRefsFromNode,
-    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, resumeOfferChecked, recoveryPeekSucceeded, startupOffer, refreshResumeOffer, finishRun, finishRunRef, guard, prepStatus,
+    run, stop, stopping, resumeRun, discardEmptySavedRun, pauseForQuit, resumeOffer, resumeOfferChecked, recoveryPeekSucceeded, startupOffer, refreshResumeOffer, finishRun, finishRunRef, finishing, guard, prepStatus,
     refs: { scrapeWarningsRef, pendingJobsRef, gatheredCountRef, jobRunIdRef, hubStateRef, warningOverridesRef, skippedDuringSearchRef },
     sendListings,
   };

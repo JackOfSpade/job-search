@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildSavingsView } from './savingsView';
 import { STOPPING_STATUS_TEXT } from './runStatusView';
-import { Layers, ShieldAlert, Square, Play, FastForward } from 'lucide-react';
+import { Layers, ShieldAlert, Square, Play, FastForward, Loader2 } from 'lucide-react';
 import { LiveCareerCompilationProgress } from '../../../../../shared/src/components/CareerCompilationProgress';
 import { careerChangeReasonText, careerLastCompileText } from '../../../../../shared/src/utils/jobCoordinatorCareer';
 
@@ -102,7 +102,7 @@ function AutoSolveStatus({ autoSolve, warnings, now }) {
 }
 
 export function SourcesReadyPanel({
-  blockedCount, solvableCount, jobsAvailable, locked, solveAll, autoSolve = null, warnings = [], onSolveAll, onStopSolveAll, onFinish,
+  blockedCount, solvableCount, jobsAvailable, locked, solveAll, autoSolve = null, warnings = [], onSolveAll, onStopSolveAll, onFinish, finishing = false,
 }) {
   // The countdowns in the Auto-Solve status move once a minute.
   const [now, setNow] = useState(() => Date.now());
@@ -114,13 +114,24 @@ export function SourcesReadyPanel({
   const autoRunning = !!autoSolve?.running;
   return (
     <div className="flex w-full flex-col items-center gap-1.5 px-3 py-4">
-      <ShieldAlert size={20} className="text-amber-400/80" />
-      <div className="text-sm font-semibold text-amber-400/90">{`${blockedCount} source${blockedCount === 1 ? '' : 's'} blocked`}</div>
+      {finishing
+        ? <Loader2 size={20} className="animate-spin text-amber-400/80" />
+        : <ShieldAlert size={20} className="text-amber-400/80" />}
+      <div className="text-sm font-semibold text-amber-400/90">{finishing ? 'Finishing' : `${blockedCount} source${blockedCount === 1 ? '' : 's'} blocked`}</div>
       <p className="text-center text-[11px] leading-snug text-white/50">
         {jobsAvailable > 0 ? `${jobsAvailable} listing${jobsAvailable === 1 ? '' : 's'} gathered so far.` : 'No listings gathered yet.'}
       </p>
       <AutoSolveStatus autoSolve={autoSolve} warnings={warnings} now={now} />
-      {autoRunning ? (
+      {finishing ? (
+        <>
+          <div className="mt-2 flex w-full cursor-not-allowed items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 opacity-45">
+            <Loader2 size={10} className="animate-spin" />Finishing…
+          </div>
+          <p className="px-2 text-center text-[10px] text-white/35" role="status" aria-live="polite">
+            {`Sending ${jobsAvailable} listing${jobsAvailable === 1 ? '' : 's'} to the Job Board.`}
+          </p>
+        </>
+      ) : autoRunning ? (
         <button type="button" onClick={autoSolve.stop} onPointerDown={stop}
           className="nodrag mt-2 flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
           <Square size={10} />Stop Auto-Solve
@@ -141,7 +152,7 @@ export function SourcesReadyPanel({
           <Play size={10} />{`Solve all ${solvableCount} blocked source${solvableCount === 1 ? '' : 's'}`}
         </button>
       )}
-      {!locked && !solveAll.running && !autoRunning && (
+      {!finishing && !locked && !solveAll.running && !autoRunning && (
         <button type="button" onClick={onFinish} onPointerDown={stop}
           className="nodrag flex w-full items-center justify-center gap-1 rounded-full border border-white/10 bg-white/5 px-2 py-1.5 text-[11px] text-white/60 hover:bg-white/10">
           <FastForward size={10} />Finish with listings gathered

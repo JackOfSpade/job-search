@@ -89,6 +89,26 @@ export default [{
     resetBigQueryTimings();
   },
 }, {
+  name: 'bigquery timings: a query label is recorded and shown beside the slowest run; an unlabelled query renders as before',
+  async run() {
+    resetBigQueryTimings();
+    const client = createBigQueryClient({ bigquery: fakeBigQuery() });
+    await client.query({ query: '-- files:contents\nSELECT 1', params: { store: 'folder:x/y' }, label: 'fetch: 2026-12-15.jsonl' });
+    await client.queryPages({ query: '-- hot_records:rebuild\nSELECT 1', onPage: () => {}, label: 'pages' });
+    await client.query({ query: '-- files:versions\nSELECT 1' });
+    const { queries } = bigQueryTimings();
+    assert.equal(queries[0].label, 'fetch: 2026-12-15.jsonl');
+    assert.equal(queries[1].label, 'pages');
+    assert.equal('label' in queries[2], false, 'no label, none recorded');
+    const text = bigQueryTimingsMarkdown();
+    assert.match(text, /files:contents: 1× .* · slowest started \d\d:\d\d:\d\d on folder:x\/y \(fetch: 2026-12-15\.jsonl\)\n/);
+    assert.match(text, /files:versions: 1× .* · slowest started \d\d:\d\d:\d\d\n/, 'an unlabelled query has no parentheses');
+    resetBigQueryTimings();
+    recordBigQueryTiming({ kind: 'query', tag: 'q', ms: 5, startedAt: 0, label: 'x'.repeat(300) });
+    assert.equal(bigQueryTimings().queries[0].label.length, 160);
+    resetBigQueryTimings();
+  },
+}, {
   name: 'bigquery timings: the median of an even count averages the two middle runs, and min shows the fastest',
   async run() {
     resetBigQueryTimings();

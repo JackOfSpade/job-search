@@ -47,6 +47,7 @@ export function recordBigQueryTiming(entry = {}, { now = Date.now } = {}) {
       ...(entry.skipped === true ? { skipped: true } : {}),
       ...(text(entry.tag) ? { tag: text(entry.tag) } : {}),
       ...(text(entry.store, 200) ? { store: text(entry.store, 200) } : {}),
+      ...(text(entry.label, 160) ? { label: text(entry.label, 160) } : {}),
       ...(text(entry.source, 40) ? { source: text(entry.source, 40) } : {}),
       ...(text(entry.reason, 40) ? { reason: text(entry.reason, 40) } : {}),
       ...(num(entry.bytes) !== null ? { bytes: num(entry.bytes) } : {}),
@@ -140,7 +141,7 @@ export function bigQueryTimingsMarkdown(snapshot = bigQueryTimings()) {
       for (const [tag, entry] of [...byTag].sort((a, b) => b[1].n - a[1].n)) {
         const sorted = [...entry.times].sort((a, b) => a - b);
         const slow = entry.slowest;
-        const slowest = slow && slow.startedAt !== undefined ? ` · slowest started ${clock(slow.startedAt)}${slow.store ? ` on ${slow.store}` : ''}${slow.ok ? '' : ' (failed)'}` : '';
+        const slowest = slow && slow.startedAt !== undefined ? ` · slowest started ${clock(slow.startedAt)}${slow.store ? ` on ${slow.store}` : ''}${slow.label ? ` (${slow.label})` : ''}${slow.ok ? '' : ' (failed)'}` : '';
         lines.push(`    - ${tag}: ${entry.n}× · min ${ms(sorted[0] ?? null)} · median ${ms(median(sorted))} · max ${ms(sorted[sorted.length - 1] ?? null)}${mb(entry.bytes)}${entry.failed ? ` · ${entry.failed} failed` : ''}${slowest}`);
       }
     }

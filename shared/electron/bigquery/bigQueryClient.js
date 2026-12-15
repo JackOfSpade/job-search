@@ -324,11 +324,11 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    * The store (the folder or record set the query reads, when its params name one) and the wall
    * clock at the start let the report tie a slow query to the run-start step it held up.
    */
-  async function timed(sql, run, rowsOf, params) {
+  async function timed(sql, run, rowsOf, params, label) {
     const started = performance.now();
     const startedAt = Date.now();
     const store = typeof params?.store === 'string' && params.store ? params.store : null;
-    const base = { kind: 'query', tag: bigQueryQueryTag(sql), startedAt, ...(store ? { store } : {}) };
+    const base = { kind: 'query', tag: bigQueryQueryTag(sql), startedAt, ...(store ? { store } : {}), ...(typeof label === 'string' && label ? { label: label.slice(0, 160) } : {}) };
     try {
       const result = await run();
       recordBigQueryTiming({ ...base, ms: performance.now() - started, bytes: result.bytesProcessed, rows: rowsOf(result) });
@@ -354,7 +354,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    * job-creation reply (a dry-run job is not stored, so it has no metadata to fetch).
    * Returns { rows, bytesProcessed }.
    */
-  async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false, jobTimeoutMs = null } = {}) {
+  async function query({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, dryRun = false, jobTimeoutMs = null, label = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
     const run = async () => {
       const bq = await client();
@@ -375,7 +375,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       const [rows] = await job.getQueryResults();
       return { rows, bytesProcessed };
     };
-    return retryOnMissingSchema(() => (dryRun ? run() : timed(sql, run, result => result.rows?.length, params)));
+    return retryOnMissingSchema(() => (dryRun ? run() : timed(sql, run, result => result.rows?.length, params, label)));
   }
 
   /**
@@ -383,7 +383,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
    * `pageRows` rows at a time (getQueryResults with maxResults/pageToken), so
    * a large store is never held whole in memory. Returns { bytesProcessed, rows: count }.
    */
-  async function queryPages({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, pageRows = 20000, onPage, jobTimeoutMs = null } = {}) {
+  async function queryPages({ query: sql, params, types, maximumBytesBilled = DEFAULT_MAX_BYTES_BILLED, pageRows = 20000, onPage, jobTimeoutMs = null, label = null } = {}) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('A query is required.');
     if (typeof onPage !== 'function') throw new Error('onPage is required.');
     // Retried only while no page has reached onPage, so no row is handed over twice.
@@ -411,7 +411,7 @@ export function createBigQueryClient({ destination = BIGQUERY_DESTINATION, bigqu
       } while (pageToken);
       const [metadata] = await job.getMetadata();
       return { rows: count, bytesProcessed: Number(metadata?.statistics?.totalBytesProcessed) || 0 };
-    }, result => result.rows, params), () => delivered === 0);
+    }, result => result.rows, params, label), () => delivered === 0);
   }
 
   const tableRef = name => `\`${projectId}.${datasetId}.${name}\``;

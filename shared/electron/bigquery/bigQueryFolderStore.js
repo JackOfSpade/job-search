@@ -880,10 +880,11 @@ export function folderVersionHeld(rows, rel, sha) {
  * resolves to Map relPath -> Buffer. Every sha in each append chain is checked.
  * `meta` is the phase-1 rows of an earlier read, reused when it names the version.
  */
-export async function readBigQueryLazyFiles(spec, targets, { client, meta = null } = {}) {
+export async function readBigQueryLazyFiles(spec, targets, { client, meta = null, purpose = 'fetch' } = {}) {
   if (!client) throw new Error(`No BigQuery client to read ${spec.store}.`);
   const out = new Map();
   if (!targets.length) return out;
+  const label = `${purpose}: ${targets.slice(0, 3).map(([rel]) => rel).join(', ')}${targets.length > 3 ? ` +${targets.length - 3}` : ''}`;
   const files = client.tableRef(FOLDER_FILES_TABLE);
   const versionKey = (rel, sha) => `${rel}\n${sha}`;
   const metaVersions = meta ? new Set(meta.map(row => versionKey(row.rel_path, row.content_sha256))) : null;
@@ -891,14 +892,14 @@ export async function readBigQueryLazyFiles(spec, targets, { client, meta = null
   let rows = known ? meta : null;
   if (!rows) {
     await client.ensureTables?.();
-    rows = (await client.query({ query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels: targets.map(([rel]) => rel) } })).rows;
+    rows = (await client.query({ query: APPEND_VERSIONS_SQL(files, true), params: { store: spec.store, rels: targets.map(([rel]) => rel) }, label })).rows;
   }
   const targetRels = new Set(targets.map(([rel]) => rel));
   const versions = appendVersions(rows.filter(row => (row.store === undefined || row.store === spec.store) && targetRels.has(row.rel_path)));
   const chains = targets.map(([rel, sha]) => [rel, sha, chainFor(spec, rel, versions.get(rel), sha)]);
   const reps = chains.flatMap(([, , chain]) => chain);
   const chunks = new Map(reps.map(rep => [rep, new Map()]));
-  const { rows: contents } = await client.query(appendContentsQuery(files, spec.store, dayRanges(reps.flatMap(rep => rep.times)), [...new Set(reps.map(rep => rep.sha))]));
+  const { rows: contents } = await client.query({ ...appendContentsQuery(files, spec.store, dayRanges(reps.flatMap(rep => rep.times)), [...new Set(reps.map(rep => rep.sha))]), label });
   // Content rows by file and representation, so each chain takes only its own.
   const contentsByRep = new Map();
   for (const row of contents) {
@@ -1156,7 +1157,7 @@ export async function ensureFolderBase(spec, rel, { baseSha, baseSize }, { clien
   if (fs.existsSync(cache)) return cache;
   if (!fetching.has(cache)) {
     const job = (async () => {
-      const data = (await readBigQueryLazyFiles(spec, [[rel, baseSha]], { client, meta: lazyMeta.get(spec.store) })).get(rel);
+      const data = (await readBigQueryLazyFiles(spec, [[rel, baseSha]], { client, meta: lazyMeta.get(spec.store), purpose: 'tail-base' })).get(rel);
       if (!data || data.length !== baseSize) throw new Error(`BigQuery copy of ${spec.store}/${rel} is ${data?.length ?? 0} bytes, not the ${baseSize} its tail extends.`);
       if (!fs.existsSync(cache)) await writeFileAtomic(cache, data);
       if (!(await lazyFolderView(spec)).hashes?.[baseSha]) await saveHashState(spec, baseSha, await hashStateOf(data));
@@ -1194,7 +1195,7 @@ export async function ensureFolderFiles(spec, rels, { client } = {}) {
 
 async function fetchLazyFile(spec, rel, sha, full, client) {
   const { file, lock } = statePaths(spec);
-  const data = (await readBigQueryLazyFiles(spec, [[rel, sha]], { client, meta: lazyMeta.get(spec.store) })).get(rel);
+  const data = (await readBigQueryLazyFiles(spec, [[rel, sha]], { client, meta: lazyMeta.get(spec.store), purpose: 'fetch' })).get(rel);
   // An append-only file's hash state is kept, so a later append can start a tail on it.
   const hashState = spec.appendOnly?.test(rel) && !(await lazyFolderView(spec)).hashes?.[sha] ? await hashStateOf(data) : null;
   await fs.promises.mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
