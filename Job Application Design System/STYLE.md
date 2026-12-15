@@ -171,7 +171,7 @@ rule).
 | `--bg`        | `#F7F4ED` | Warm off-white ground. ~4% warm tint, not paper. |
 | `--ink-1`     | `#1A1815` | Primary text. Deep warm near-black, never `#000`.|
 | `--ink-2`     | `#54504A` | Secondary — dates, locations, role summary, project-metrics line. |
-| `--ink-3`     | `#8C857A` | Tertiary — bullet glyphs, the most subdued metadata. |
+| `--ink-3`     | `#8C857A` | Tertiary — the most subdued metadata. Bullet markers use body ink. |
 | `--ink-4`     | `#B6AFA2` | Quaternary — separators (`·`) between sibling inline items, title-line glyphs. (Not the `·`/`· trade-off:` annotation lead-ins — those inherit the bullet's ink.) |
 | `--bg-rule`   | 10% ink   | Hairline rule under section headers, link baselines. |
 | `--accent`    | `#7A1F2B` | Oxblood. Used only on the candidate name.        |
@@ -1130,11 +1130,11 @@ build:
 |--------|-----------------------|
 | `<table>` anywhere | Cell-by-cell reading order; a two-column table interleaves unrelated lines. |
 | `<img>` / `<svg>` / `<canvas>` carrying text | Renders, extracts as nothing. |
-| `position: absolute` / `fixed` on content | Visual order stops matching source order, and extraction follows source. |
+| `position: absolute` / `fixed` on content | Visual order stops matching source order, and extraction follows source. Bullets (`.highlights li` and its markers) must never be positioned: Chrome paints positioned elements last, moving every bullet after later sections in the PDF. |
 | `column-count` / `column-width` | Real columns interleave on parse (§5.1). |
 | Hidden or 0px text (`visibility: hidden`, `opacity: 0`, `font-size: 0`) | Reads as keyword stuffing, not as content. |
 | `font-variant-numeric: tabular-nums` / `"tnum"` | Every digit drops out of the PDF text layer (§2.4). This one is catastrophic and invisible. |
-| CSS `content` carrying meaning | Dropped on copy in many engines. Decorative only — the bullet glyph is the sole sanctioned use (§5.4). |
+| CSS `content` carrying meaning | Dropped on copy in many engines. Decorative only. Bullets are native list markers ("•"), not `content`; sub-points are a drawn arrow with empty `content` (§5.4). |
 | Contact details outside `<main>` | Parsers that discard chrome discard the way to reach the candidate. |
 | `&nbsp;` in candidate copy | Extracts as U+00A0; `"38 ms"` stops matching a pattern that expects an ASCII space. Use `.nowrap` (below). |
 

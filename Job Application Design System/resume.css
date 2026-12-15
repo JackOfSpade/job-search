@@ -451,16 +451,19 @@
 
 /* =========================================================
    Highlights / bullets
-   Standard bullet glyph (•), tight enough to scan vertically,
-   roomy enough to wrap to 1.5–2 lines cleanly.
+   Native list markers typed as strings ("•  "), tight enough to scan
+   vertically, roomy enough to wrap to 1.5–2 lines cleanly. Markers are
+   never positioned: Chrome paints positioned elements last, which
+   reorders the PDF text layer (bullets would land after Skills).
    =========================================================*/
 .highlights {
   margin: 0;
   padding: 0;
 }
 .highlights li {
-  position: relative;
-  padding-left: 1.05em;
+  margin-left: 1.05em;
+  padding-left: 0;
+  list-style: "\2022  " outside;  /* U+2022 + two ordinary spaces */
   margin-bottom: var(--s-3);
   line-height: var(--lh-body);
   break-inside: avoid;          /* keep a bullet's lines together */
@@ -468,16 +471,7 @@
   widows: 2;
 }
 .highlights li:last-child { margin-bottom: 0; }
-.highlights li::before {
-  content: "\2022";             /* U+2022 BULLET — escape avoids
-                                   charset / encoding pitfalls */
-  position: absolute;
-  left: 0;
-  top: 0;
-  color: var(--ink-quiet);
-  font-size: 1em;
-  line-height: var(--lh-body);
-}
+.highlights li::marker { color: var(--ink-body); }
 
 /* Don't orphan the first bullet from its role header. */
 .role-meta + .highlights > li:first-child,
@@ -485,49 +479,35 @@
 
 /* -------- nested lists --------
    Tab in the application editor nests a bullet under the one above it
-   (Shift+Tab lifts it back). A sub-point hangs off its parent's text edge
-   and takes a right-turning arrow (↳, drawn below) so it reads as a
-   continuation of the bullet above (an open ◦ bullet read as barely
-   visible). Numbered lists use
-   the browser's own list
-   numbering (1. / a. / i. by depth), never CSS `content`, which would put
-   the numbers where copy-paste and PDF extraction drop them. */
+   (Shift+Tab lifts it back). A sub-point takes a drawn down-then-right
+   arrow: one clipped vector shape, so nothing lands in the PDF text
+   layer. It is floated, never positioned: positioned elements are painted
+   last and reorder the text layer. Numbered lists use the
+   browser's own numbering (1. / a. / i. by depth), never CSS `content`. */
 .highlights li > ul,
 .highlights li > ol { margin: var(--s-2) 0 0; padding: 0; }
-/* The sub-point marker is a ↳ (down-then-right) arrow drawn with borders
-   in the bullet ink, not a text glyph: a glyph lands in the PDF's text
-   layer, where ATS parsers read "↳ Built…" (U+21B3 is not a bullet
-   character they strip), and Arial, the PDF body face, has no such glyph.
-   ::before is the L-shaped stem, ::after the chevron tip; both are pure
-   vector strokes with no text and no image (the workspace CSP blocks
-   images). Sizes are in em so the mark scales with the bullet text. */
+.highlights li li { list-style-type: none; margin-left: 0; padding-left: 1.15em; }
 .highlights li li::before {
   content: "";
-  top: 0.32em;
-  left: 0.12em;
-  width: 0.42em;
-  height: 0.42em;
-  border-left: 0.075em solid currentColor;
-  border-bottom: 0.075em solid currentColor;
-}
-.highlights li li::after {
-  content: "";
-  position: absolute;
-  top: calc(0.32em + 0.42em - 0.16em);
-  left: calc(0.12em + 0.42em - 0.2em);
-  width: 0.24em;
-  height: 0.24em;
-  border-top: 0.075em solid var(--ink-quiet);
-  border-right: 0.075em solid var(--ink-quiet);
-  transform: rotate(45deg);
+  float: left;
+  width: 1.15em;
+  height: 1em;
+  margin-left: -1.15em;
+  background: var(--ink-body);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  clip-path: polygon(0.1em 0.25em, 0.24em 0.25em, 0.24em 0.65em, 0.5em 0.65em, 0.5em 0.47em,
+                     0.86em 0.72em, 0.5em 0.97em, 0.5em 0.79em, 0.1em 0.79em);
 }
 ol { margin: 0; padding: 0 0 0 1.4em; list-style: decimal outside; }
 ol ol { list-style-type: lower-alpha; }
 ol ol ol { list-style-type: lower-roman; }
 .highlights li > ol { padding-left: 1.4em; }
-.highlights ol > li { padding-left: 0; }
-.highlights ol > li::before,
-.highlights ol > li::after { content: none; }
+/* After the `li li` rules (equal specificity): numbered items keep
+   browser numbering and plain marker styling. */
+.highlights ol > li { margin-left: 0; padding-left: 0; list-style-type: inherit; }
+.highlights ol > li::marker { color: inherit; font-weight: inherit; }
+.highlights ol > li::before { content: none; }
 
 /* -------- inline annotations on a bullet --------
    Annotation labels ("·", "· trade-off:") are written in the

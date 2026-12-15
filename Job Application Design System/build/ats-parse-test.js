@@ -207,6 +207,27 @@ assert(meaningful.length === 0,
 assert(!DECORATIVE.test('" \u00b7 trade-off: "') && !DECORATIVE.test('"1."') && DECORATIVE.test('"\\2022"') && !DECORATIVE.test('"\\21B3"'),
   'the decorative whitelist rejects a multi-word label and accepts the bullet glyph');
 
+/* Bullets must never be positioned: Chrome paints positioned elements last,
+   so positioned bullets/markers land after later sections in the PDF text
+   layer. Bullets are native ::marker strings. */
+var bulletRules = (css.match(/[^{}]+\{[^{}]*\}/g) || []).filter(function (rule) {
+  return /\.highlights\s+li\b/.test(rule.slice(0, rule.indexOf('{')));
+});
+var positionedBullets = bulletRules.filter(function (rule) {
+  var m = /position\s*:\s*([^;}]+)/i.exec(rule.slice(rule.indexOf('{') + 1));
+  return m && m[1].trim().toLowerCase() !== 'static';
+}).map(function (r) { return r.slice(0, r.indexOf('{')).replace(/\s+/g, ' ').trim(); });
+assert(bulletRules.length > 0 && positionedBullets.length === 0,
+  'no .highlights li rule (or its pseudo-elements) is positioned',
+  positionedBullets.join(' | '));
+var bulletRule = /(?:^|[}\s])\.highlights\s+li\s*\{([^}]*)\}/.exec(css);
+assert(bulletRule && /list-style\s*:\s*["']\\2022/.test(bulletRule[1]),
+  '.highlights li uses a native list-style string beginning with U+2022',
+  bulletRule ? 'no \\2022 list-style string' : '.highlights li rule missing');
+var arrowRule = /\.highlights\s+li\s+li::before\s*\{([^}]*)\}/.exec(css);
+assert(arrowRule && /content\s*:\s*""/.test(arrowRule[1]) && /clip-path\s*:\s*polygon/.test(arrowRule[1]),
+  'sub-bullets use a drawn arrow with no text');
+
 /* The list above must cover every stylesheet the target documents
    actually link — otherwise a new surface stylesheet ships unscanned and
    this whole section passes by omission. (This replaced an

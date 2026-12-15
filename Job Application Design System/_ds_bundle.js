@@ -1,4 +1,4 @@
-/* @ds-bundle: {"format":4,"namespace":"JobApplicationDesignSystem_895a4b","components":[],"sourceHashes":{"build/annotation-budget-test.js":"645527f59d68","build/annotation-typography-test.js":"45b5e4e71b74","build/ats-parse-test.js":"a5eb8d1f1ce0","build/bullet-redundancy-gate-doc-test.js":"fa0e3538c1da","build/css-tokens.js":"f8a1824a49ed","build/dual-mode-pdf.js":"2baecfd80478","build/education-placement-test.js":"4f7e567ccf91","build/fixture-safety-test.js":"548a45aad8c5","build/harness.js":"ed3529261dc9","build/page-policy-doc-test.js":"ed9f21c03ff5","build/parallelism-gate-doc-test.js":"97da1de7fa75","build/synthesis-scope-gate-doc-test.js":"58c28bf21c4f","build/test.js":"3b6f0b1d06e0","build/token-sync-test.js":"a3fea44beecb","handoff/pagination-contract-check.js":"ea0805ee741d"},"inlinedExternals":[],"unexposedExports":[]} */
+/* @ds-bundle: {"format":4,"namespace":"JobApplicationDesignSystem_895a4b","components":[],"sourceHashes":{"build/annotation-budget-test.js":"645527f59d68","build/annotation-typography-test.js":"45b5e4e71b74","build/ats-parse-test.js":"eb2bf22233d9","build/bullet-redundancy-gate-doc-test.js":"fa0e3538c1da","build/css-tokens.js":"f8a1824a49ed","build/dual-mode-pdf.js":"2baecfd80478","build/education-placement-test.js":"4f7e567ccf91","build/fixture-safety-test.js":"548a45aad8c5","build/harness.js":"ed3529261dc9","build/page-policy-doc-test.js":"ed9f21c03ff5","build/parallelism-gate-doc-test.js":"97da1de7fa75","build/synthesis-scope-gate-doc-test.js":"58c28bf21c4f","build/test.js":"3b6f0b1d06e0","build/token-sync-test.js":"a3fea44beecb","handoff/pagination-contract-check.js":"ea0805ee741d"},"inlinedExternals":[],"unexposedExports":[]} */
 
 (() => {
 
@@ -691,6 +691,27 @@ var meaningful = contents.filter(function (v) {
 assert(meaningful.length === 0, 'CSS content is decorative only (bullet glyph); no text meaning lives in CSS', meaningful.join(' | '));
 /* Guard the guard: the whitelist must actually reject a real label. */
 assert(!DECORATIVE.test('" \u00b7 trade-off: "') && !DECORATIVE.test('"1."') && DECORATIVE.test('"\\2022"') && !DECORATIVE.test('"\\21B3"'), 'the decorative whitelist rejects a multi-word label and accepts the bullet glyph');
+
+/* Bullets must never be positioned: Chrome paints positioned elements last,
+   so positioned bullets/markers land after later sections in the PDF text
+   layer. Bullets are native ::marker strings. */
+var bulletRules = (css.match(/[^{}]+\{[^{}]*\}/g) || []).filter(function (rule) {
+  return /\.highlights\s+li\b/.test(rule.slice(0, rule.indexOf('{')));
+});
+var positionedBullets = bulletRules.filter(function (rule) {
+  var m = /position\s*:\s*([^;}]+)/i.exec(rule.slice(rule.indexOf('{') + 1));
+  return m && m[1].trim().toLowerCase() !== 'static';
+}).map(function (r) { return r.slice(0, r.indexOf('{')).replace(/\s+/g, ' ').trim(); });
+assert(bulletRules.length > 0 && positionedBullets.length === 0,
+  'no .highlights li rule (or its pseudo-elements) is positioned',
+  positionedBullets.join(' | '));
+var bulletRule = /(?:^|[}\s])\.highlights\s+li\s*\{([^}]*)\}/.exec(css);
+assert(bulletRule && /list-style\s*:\s*["']\\2022/.test(bulletRule[1]),
+  '.highlights li uses a native list-style string beginning with U+2022',
+  bulletRule ? 'no \\2022 list-style string' : '.highlights li rule missing');
+var arrowRule = /\.highlights\s+li\s+li::before\s*\{([^}]*)\}/.exec(css);
+assert(arrowRule && /content\s*:\s*""/.test(arrowRule[1]) && /clip-path\s*:\s*polygon/.test(arrowRule[1]),
+  'sub-bullets use a drawn arrow with no text');
 
 /* The list above must cover every stylesheet the target documents
    actually link — otherwise a new surface stylesheet ships unscanned and
