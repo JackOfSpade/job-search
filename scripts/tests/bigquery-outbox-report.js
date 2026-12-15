@@ -27,7 +27,7 @@ export default [{
         failedBatches: [{ at: NOW - 90000, table: 'files', rows: 3, error: 'no such field' }],
       },
       waiting: { open: 10, sealed: 20, failed: 3, buffered: 5 },
-    }, { now: NOW });
+    }, { now: NOW, uptimeMs: 3600000 });
     assert.match(text, /## BigQuery Saves During the Session/);
     assert.match(text, /failed loads in a row 1 · backing off until 2026-12-10T12:01:00\.000Z/);
     assert.match(text, /⚠️ Last error: .* code ECONNRESET: socket hang up/);
@@ -36,6 +36,8 @@ export default [{
     assert.match(text, /\(start\) · 1200 ms · loaded 300 row\(s\) in 2 batch\(es\)/);
     assert.match(text, /⚠️ will retry: socket hang up/);
     assert.ok(text.indexOf('will retry') < text.indexOf('(start)'), 'newest flush first');
+    const young = bigQueryOutboxMarkdown({ configured: true, state: { lastSuccessAt: NOW - 3600000, failures: 0, loadedRows: 1 }, waiting: { open: 10, sealed: 0, failed: 0, buffered: 0 } }, { now: NOW, uptimeMs: 600000 });
+    assert.doesNotMatch(young, /nothing has loaded for over 30 minutes/, 'a run younger than the window cannot be stalled for 30 minutes');
   },
 }, {
   name: 'bigquery outbox report: no outbox says nothing is saved; flushes are bounded and recording never throws',

@@ -58,7 +58,7 @@ const NATIVE_LOGIN_COOKIE_COMMIT_POLL_MS = 500;
 //   pre-close-fixed      — a fixed sleep taken before the close was issued
 //   pre-close-checkpoint — waited for the observed profile checkpoint, then closed
 //   post-close-observe   — measured after the window was already closed/exited
-const AUTH_COOKIE_FLUSH_PHASES = Object.freeze(['pre-close-fixed', 'pre-close-checkpoint', 'post-close-observe']);
+const AUTH_COOKIE_FLUSH_PHASES = Object.freeze(['pre-close-fixed', 'pre-close-checkpoint', 'post-close-observe', 'graceful-quit']);
 const LOGIN_BROWSER_GRACEFUL_EXIT_MS = 12_000;   // successful auth must get a real profile checkpoint
 // Native Chrome windows are spawned child processes, not Puppeteer browsers;
 // their manual close paths still need their own child-exit bounds.
@@ -356,6 +356,24 @@ export async function waitForNativeProfileCookieCommit(userDataDir, label, isCan
   const waitedMs = Date.now() - startedAt;
   logger.warn(`[StealthBrowser] ${label} profile cookie store did not checkpoint within ${waitedMs}ms of the auth landing — closing the native window anyway; the post-close auth-cookie check reports whether the session actually persisted`);
   return { committed: false, waitedMs };
+}
+
+// Asks the native Chrome bundle to quit the way Cmd-Q does. That path flushes the
+// profile's cookie store, which is why a login window the user quits by hand
+// never loses the session; SIGTERM alone does not. Waiting for the store's own
+// ~30s commit timer made a fresh sign-in sit open for up to 34s (and, when the
+// cookies were already written, for the whole ceiling) before the scrape could
+// start. Returns true when the child exited within the bound.
+const NATIVE_GRACEFUL_QUIT_EXIT_MS = 8_000;
+export async function quitNativeChromeGracefully(child, appTarget) {
+  if (process.platform !== 'darwin' || !appTarget || /["\\\n\r]/.test(String(appTarget))) return false;
+  try {
+    await execFile('/usr/bin/osascript', ['-e', `tell application "${appTarget}" to quit`], { timeout: 5_000 });
+  } catch (error) {
+    logger.warn(`[StealthBrowser] Graceful Chrome quit request failed: ${error?.message || error}`);
+    return false;
+  }
+  return waitForBrowserProcessExit(child, NATIVE_GRACEFUL_QUIT_EXIT_MS);
 }
 
 // Ends a native Chrome child this module spawned: SIGTERM, then SIGKILL when it
@@ -2157,11 +2175,24 @@ async function runNativeLoginWindow({ platformId, url, executablePath, sender, s
         // The poll interval and the open-window ceiling are both disarmed above,
         // so an unhandled rejection here would leave the window open with
         // nothing left to close it. Close on the confirmed login regardless.
-        void waitForNativeProfileCookieCommit(userDataDir, platformId, () => settled).then(({ committed, waitedMs }) => {
+        void (async () => {
+          const quitStartedAt = Date.now();
+          nativeCloseInFlight = true;
+          const quitExited = await quitNativeChromeGracefully(child, appleScriptTarget);
+          if (quitExited) {
+            logger.info(`[StealthBrowser] ${platformId} Chrome quit gracefully ${Date.now() - quitStartedAt}ms after login — profile flushed by the normal shutdown`);
+            await settle({ ...pendingSuccessResult, cookieFlushMs: Date.now() - quitStartedAt, cookieFlushPhase: 'graceful-quit', closeDisposition: 'graceful-quit', processExitObserved: true });
+            return;
+          }
+          nativeCloseInFlight = false;
           if (settled) return;
-          void requestNativeClose({ ...pendingSuccessResult, cookieFlushMs: waitedMs, cookieFlushPhase: 'pre-close-checkpoint', cookieStoreCommitted: committed });
-        }).catch(error => {
-          logger.warn(`[StealthBrowser] Native ${platformId} cookie-checkpoint wait failed: ${error?.message || error} — closing on the confirmed login`);
+          await waitForNativeProfileCookieCommit(userDataDir, platformId, () => settled).then(({ committed, waitedMs }) => {
+            if (settled) return;
+            return requestNativeClose({ ...pendingSuccessResult, cookieFlushMs: waitedMs, cookieFlushPhase: 'pre-close-checkpoint', cookieStoreCommitted: committed });
+          });
+        })().catch(error => {
+          logger.warn(`[StealthBrowser] Native ${platformId} close after login failed: ${error?.message || error} — closing on the confirmed login`);
+          nativeCloseInFlight = false;
           if (settled) return;
           void requestNativeClose({ ...pendingSuccessResult, cookieStoreCommitted: false });
         });

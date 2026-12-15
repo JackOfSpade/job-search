@@ -520,7 +520,14 @@ export function detectApiAntiBotSignal(ctx = {}) {
   }
   // Also sniff the raw body — useful when an API responds with HTML on block
   // (Cloudflare interstitial returned with text/html instead of JSON).
-  if (bodyText) candidateStrings.push(String(bodyText).slice(0, API_SCAN_CHARS));
+  // A successful (2xx) response that parsed as JSON is data, not a block page:
+  // its first characters are job titles and descriptions, and a posting that
+  // says "blocked" or "forbidden" in passing flagged a whole Dice walk as
+  // api-access-denied (block) even though 2,653 rows came back. Only the
+  // structured error fields above are read for those; the raw sniff stays for
+  // non-JSON bodies and error statuses.
+  const successfulJson = status >= 200 && status < 300 && bodyJson && typeof bodyJson === 'object';
+  if (bodyText && !successfulJson) candidateStrings.push(String(bodyText).slice(0, API_SCAN_CHARS));
 
   for (const s of candidateStrings) {
     for (const p of API_JSON_ERROR_PATTERNS) {

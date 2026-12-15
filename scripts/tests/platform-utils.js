@@ -39,6 +39,20 @@ export default [
     },
   },
   {
+    // Dice walk flagged api-access-denied (block) on a 200 whose job text said "blocked".
+    name: 'detectApiAntiBotSignal: a successful JSON page is not scanned as a block page',
+    run: () => {
+      const body = { data: [{ title: 'Engineer', summary: 'Unblock customers; issues blocked by legacy systems' }] };
+      const ok = detectApiAntiBotSignal({ status: 200, bodyText: JSON.stringify(body), bodyJson: body, sourceLabel: 'dice' });
+      assert(ok === null, `a 200 JSON listing page must not read as a block → ${JSON.stringify(ok)}`);
+      const html = detectApiAntiBotSignal({ status: 200, bodyText: '<html>Access denied</html>', bodyJson: null, sourceLabel: 'dice' });
+      assert(html?.code === 'api-access-denied', `a non-JSON block page must still classify → ${JSON.stringify(html)}`);
+      const err = detectApiAntiBotSignal({ status: 403, bodyText: '{"message":"Request blocked"}', bodyJson: { message: 'Request blocked' }, sourceLabel: 'dice' });
+      assert(err?.code === 'api-access-denied', `an error body must still classify → ${JSON.stringify(err)}`);
+      return { ok: true };
+    },
+  },
+  {
     name: 'latestTimeout: a newer navigation cancels a stale delayed action',
     run: async () => {
       const timeoutRef = { current: null };

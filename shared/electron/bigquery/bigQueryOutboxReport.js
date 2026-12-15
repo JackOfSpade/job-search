@@ -60,7 +60,7 @@ const ago = (at, now) => (Number(at) > 0 ? `${Math.max(0, Math.round((now - Numb
  * The bug-report section. `evidence` from readBigQueryOutboxEvidence; without
  * it only this process's flushes are shown.
  */
-export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list = flushes } = {}) {
+export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list = flushes, uptimeMs = process.uptime() * 1000 } = {}) {
   try {
     const lines = ['', '## BigQuery Saves During the Session', '> Rows the app queues for BigQuery wait in the local outbox and are loaded by a flush every 10 minutes (and 5 s after start). "Waiting" rows are not in BigQuery yet; a quit writes buffered rows to the outbox and the next start loads them. A failed batch was rejected by BigQuery and moved aside (not retried). Counts and BigQuery error text only.'];
     // Without gathered evidence, whether the outbox runs is still known here (same line as with it).
@@ -93,7 +93,9 @@ export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list
     }
     if (waiting) {
       const total = num(waiting.open) + num(waiting.sealed) + num(waiting.buffered);
-      const stale = total > 0 && state && Number(state.lastSuccessAt) > 0 && now - Number(state.lastSuccessAt) > 30 * 60 * 1000;
+      // The last load may belong to the previous run; a process younger than the window has
+      // not yet had its 10-minute flush chance to fail, so the age alone proves nothing.
+      const stale = total > 0 && state && Number(state.lastSuccessAt) > 0 && now - Number(state.lastSuccessAt) > 30 * 60 * 1000 && uptimeMs > 30 * 60 * 1000;
       lines.push(`- ${stale ? '⚠️ ' : ''}Waiting to load now: ${total} row(s) (in memory ${num(waiting.buffered)} · open files ${num(waiting.open)} · sealed batches ${num(waiting.sealed)}) · set aside as failed ${num(waiting.failed)}${stale ? ' · nothing has loaded for over 30 minutes' : ''}`);
     }
     if (list.length) {
