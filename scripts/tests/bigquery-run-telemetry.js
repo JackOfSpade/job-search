@@ -67,6 +67,25 @@ function sampleSummary() {
 }
 
 export default [{
+  name: 'run telemetry: per-platform claimsSkipped lands in platform_stats only when non-empty, and finish logs it once',
+  run() {
+    configureBigQueryOutbox({ root: null });
+    const summary = sampleSummary();
+    summary.archive = { ...summary.archive, written: { queued: 70, claims: 1 }, claimsSkipped: { linkedin: { 'sightings-dropped': 2, errors: 1 }, indeed: {} } };
+    const stats = runPlatformStats(summary);
+    assert.deepEqual(stats.linkedin.claimsSkipped, { 'sightings-dropped': 2, errors: 1 });
+    assert.equal(stats.indeed.claimsSkipped, undefined, 'an empty map is left out');
+    assert.equal(stats.glassdoor.claimsSkipped, undefined);
+    assert.deepEqual(runTelemetryRow(summary).platform_stats.linkedin.claimsSkipped, { 'sightings-dropped': 2, errors: 1 });
+    const lines = [];
+    const collector = startRunTelemetry({ mirror: () => 1, logger: { info: line => lines.push(line) } });
+    collector.attach({ archive: () => summary.archive });
+    assert.equal(collector.finish(), 1);
+    collector.finish();
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes('claims written=1') && lines[0].includes('linkedin: sightings-dropped=2,errors=1'), lines[0]);
+  },
+}, {
   name: 'run telemetry: the row holds the run counts in the table schema, and no listing text',
   run() {
     configureBigQueryOutbox({ root: null });
@@ -209,7 +228,7 @@ export default [{
   name: 'run telemetry: search-jobs finishes its row in the finally, and the Claude worker feeds the AI tally',
   run() {
     const handlers = fs.readFileSync(path.join(REPO, 'apps/job-search/electron/ipc/jobs/searchHandlers.js'), 'utf8');
-    assert.ok(handlers.includes('const runTelemetry = startRunTelemetry();'));
+    assert.ok(handlers.includes('const runTelemetry = startRunTelemetry({ logger });'));
     const finallyAt = handlers.lastIndexOf('} finally {');
     assert.ok(handlers.indexOf('runTelemetry.finish(', finallyAt) > finallyAt, 'the row is written as the call ends, however it ends');
     const worker = fs.readFileSync(path.join(REPO, 'shared/electron/ipc/claudeTaskWorker.js'), 'utf8');

@@ -178,7 +178,7 @@ export function registerSearchHandlers(ctx) {
     let ownPipelineStartedAt = null;
     let pipelineFailure = null;
     // One counts-only BigQuery row for this call, queued in the finally (runTelemetry.js).
-    const runTelemetry = startRunTelemetry();
+    const runTelemetry = startRunTelemetry({ logger });
     const searchIsCurrent = async () => currentJobAnalysisOperationAuthority({
       canvasFilePath,
       hubId: nodeId,

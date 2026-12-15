@@ -357,7 +357,7 @@ export default [
       assert.match(handler, /void archiveRun\.startSnapshot\(\)/, 'the read is started, never awaited by the walk');
       assert.match(handler, /archiveRun\.noteRead\(sourceId, jobs\)/);
       assert.match(handler, /archiveRun\.noteSighting\(\{ sourceId, queryIndex, page, jobs \}\)/);
-      assert.match(handler, /coordinatorSavings: \{ \.\.\.savings\.summary\([^\n]*archive: archiveSummary \}/);
+      assert.match(handler, /coordinatorSavings: withWalkWindowHours\(\s*\{ \.\.\.savings\.summary\([^\n]*archive: archiveSummary \}/);
       assert.match(handler, /runJobListingStreamMaintenance\(jobListingStreamRoot\(\)/);
       assert.match(read('shared/electron/main.js'), /runJobListingStreamMaintenance\(jobListingStreamRoot\(\)/);
       assert.match(read('shared/electron/ipc/bugReport/jobCoordinatorSnapshot.js'), /listing archive \(BigQuery\)/);

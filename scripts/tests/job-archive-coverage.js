@@ -72,13 +72,61 @@ const captureRun = (overrides = {}) => {
   return { run, appended, claims: () => appended.filter(record => record.recordType === 'claim') };
 };
 
+const multiRun = (overrides = {}) => captureRun({
+  sourceIds: ['linkedin', 'indeed', 'glassdoor'], windowDaysFor: () => 10,
+  parametersFor: () => ({ country: 'US' }),
+  hostFor: id => ({ linkedin: 'www.linkedin.com', indeed: 'www.indeed.com', glassdoor: 'www.glassdoor.com' })[id],
+  ...overrides,
+});
+const jobsOf = (source, host, count, from = 0) => Array.from({ length: count }, (_, n) => (
+  { source, title: `Role ${n + from}`, company: 'Acme', location: 'Remote', url: `https://${host}/jobs/view/${5000 + n + from}`, posted: '2 days ago' }));
+const finishMulti = (run, ids) => run.finish({
+  completedSourceIds: ids,
+  sourceResults: Object.fromEntries(ids.map(id => [id, { stopReasons: ['age-window'], pagesWalked: 2, jobs: [], errors: 0 }])),
+});
+
 export default [
   {
-    name: 'coverage: every platform switch is off by default and only the env turns one on',
+    name: 'coverage: an oversize Glassdoor run records no sightings and still lets other platforms claim',
+    async run() {
+      const capture = multiRun({ maxSightingsPerPlatform: 3 });
+      capture.run.noteSighting({ sourceId: 'glassdoor', queryIndex: 0, page: 1, jobs: jobsOf('glassdoor', 'www.glassdoor.com', 20) });
+      capture.run.noteSighting({ sourceId: 'google', queryIndex: 0, page: 1, jobs: jobsOf('google', 'www.google.com', 20) });
+      capture.run.noteSighting({ sourceId: 'linkedin', queryIndex: 0, page: 1, jobs: jobsOf('linkedin', 'www.linkedin.com', 2) });
+      capture.run.noteSighting({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: jobsOf('indeed', 'www.indeed.com', 2) });
+      await finishMulti(capture.run, ['linkedin', 'indeed', 'glassdoor']);
+      const sightings = capture.appended.filter(record => record.recordType === 'sighting');
+      assert.equal(sightings.length, 4);
+      assert.deepEqual([...new Set(sightings.map(record => record.platform))].sort(), ['indeed', 'linkedin']);
+      assert.deepEqual(capture.claims().map(claim => claim.platform).sort(), ['indeed', 'linkedin']);
+      assert.equal(capture.run.summary().written.sightingsDropped, 0);
+    },
+  },
+  {
+    name: 'coverage: a platform that overflows its own sighting cap gets no claim, and only it reports sightings-dropped',
+    async run() {
+      const capture = multiRun({ maxSightingsPerPlatform: 3 });
+      capture.run.noteSighting({ sourceId: 'linkedin', queryIndex: 0, page: 1, jobs: jobsOf('linkedin', 'www.linkedin.com', 5) });
+      capture.run.noteSighting({ sourceId: 'indeed', queryIndex: 0, page: 1, jobs: jobsOf('indeed', 'www.indeed.com', 3) });
+      await finishMulti(capture.run, ['linkedin', 'indeed']);
+      assert.deepEqual(capture.claims().map(claim => claim.platform), ['indeed']);
+      const summary = capture.run.summary();
+      assert.equal(summary.written.sightingsDropped, 2);
+      assert.deepEqual(summary.sightingsDroppedByPlatform, { linkedin: 2 });
+      assert.deepEqual(summary.claimsSkipped, { linkedin: { 'sightings-dropped': 1 } });
+      assert.equal(capture.appended.filter(record => record.recordType === 'sighting' && record.platform === 'linkedin').length, 3);
+    },
+  },
+  {
+    name: 'coverage: the five claim platforms are on by default, Glassdoor and Google never, and the env switch works',
     run() {
-      assert.deepEqual(Object.values(ARCHIVE_COVERAGE_DEFAULTS).filter(Boolean), []);
-      assert.equal(archiveCoveragePlatforms({}).size, 0);
-      assert.deepEqual([...archiveCoveragePlatforms({ INFINITE_CANVAS_ARCHIVE_COVERAGE: 'linkedin, indeed, glassdoor' })].sort(), ['indeed', 'linkedin']);
+      const five = ['dice', 'indeed', 'linkedin', 'usajobs', 'ziprecruiter'];
+      assert.deepEqual(Object.entries(ARCHIVE_COVERAGE_DEFAULTS).filter(([, on]) => on).map(([id]) => id).sort(), five);
+      assert.deepEqual([...archiveCoveragePlatforms({})].sort(), five);
+      for (const off of ['0', 'off', 'false', 'none', ' OFF ']) assert.equal(archiveCoveragePlatforms({ INFINITE_CANVAS_ARCHIVE_COVERAGE: off }).size, 0, off);
+      const listed = archiveCoveragePlatforms({ INFINITE_CANVAS_ARCHIVE_COVERAGE: 'linkedin, indeed, glassdoor, google' });
+      assert.deepEqual([...listed].sort(), five);
+      assert.ok(!listed.has('glassdoor') && !listed.has('google'));
       assert.ok(archiveCoveragePlatforms({ INFINITE_CANVAS_ARCHIVE_COVERAGE: 'all' }).has('dice'));
       assert.ok(!archiveCoveragePlatforms({ INFINITE_CANVAS_ARCHIVE_COVERAGE: 'all' }).has('glassdoor'), 'Glassdoor never claims');
     },

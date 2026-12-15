@@ -106,8 +106,9 @@ export function runPlatformStats({ platformIds = [], search = null, savings = nu
   const pages = object(object(savings).platforms);
   const reuse = object(object(object(archive).detailReuse).platforms);
   const claims = object(object(coverage).platforms);
+  const skips = object(object(archive).claimsSkipped);
   const events = object(sourceEvents);
-  const ids = [...new Set([...(Array.isArray(platformIds) ? platformIds : []), ...Object.keys(bySource), ...Object.keys(pages), ...Object.keys(reuse), ...Object.keys(claims), ...Object.keys(events)])]
+  const ids = [...new Set([...(Array.isArray(platformIds) ? platformIds : []), ...Object.keys(bySource), ...Object.keys(pages), ...Object.keys(reuse), ...Object.keys(claims), ...Object.keys(skips), ...Object.keys(events)])]
     .filter(id => code(id)).sort().slice(0, MAX_PLATFORMS);
   const out = {};
   for (const id of ids) {
@@ -144,6 +145,10 @@ export function runPlatformStats({ platformIds = [], search = null, savings = nu
       // Milliseconds from the run's start to the platform's last terminal status.
       doneMs: last && TERMINAL.has(last.status) ? countOrNull(last.lastT ?? last.t) : null,
     };
+    const skipReasons = Object.fromEntries(Object.entries(object(skips[id]))
+      .filter(([reason, n]) => typeof reason === 'string' && reason && Number.isFinite(n) && n > 0).slice(0, MAX_KEYS)
+      .map(([reason, n]) => [reason.slice(0, 80), Math.floor(n)]));
+    if (Object.keys(skipReasons).length) entry.claimsSkipped = skipReasons;
     out[id] = Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== null));
   }
   return out;
@@ -245,7 +250,7 @@ export function mirrorRunTelemetry(summary) {
  * finished once (`finish`). Each getter is read in a try, so a part the call
  * never reached is simply absent.
  */
-export function startRunTelemetry({ now = Date.now, mirror = mirrorRunTelemetry } = {}) {
+export function startRunTelemetry({ now = Date.now, mirror = mirrorRunTelemetry, logger = null } = {}) {
   const startedAt = now();
   const aiBefore = aiUsageTally();
   const getters = {};
@@ -268,6 +273,15 @@ export function startRunTelemetry({ now = Date.now, mirror = mirrorRunTelemetry 
       try {
         const names = ['runId', 'runOrigin', 'members', 'queries', 'platformIds', 'completedSourceIds', 'unfinishedSourceIds', 'search', 'savings', 'archive', 'coverage', 'stream', 'sourceEvents', 'warnings'];
         const summary = { ...Object.fromEntries(names.map(name => [name, read(name)])), ...object(final), startedAt, endedAt: now(), ai: aiUsageBetween(aiBefore) };
+        try {
+          if (typeof logger?.info === 'function') {
+            const archive = object(summary.archive);
+            const skipped = Object.entries(object(archive.claimsSkipped))
+              .map(([platform, reasons]) => `${platform}: ${Object.entries(object(reasons)).map(([reason, n]) => `${reason}=${n}`).join(',')}`)
+              .join('; ');
+            logger.info(`[archive-coverage] claims written=${count(object(archive.written).claims)} skipped={${skipped}}`);
+          }
+        } catch { /* logging never blocks the row */ }
         return mirror(summary) || 0;
       } catch { return 0; }
     },

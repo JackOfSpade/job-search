@@ -421,15 +421,17 @@ export default [
         // disagree. A stable sort by insertion order alone keeps the last three
         // inserted (beta, gamma, delta) and evicts alpha; correct recency
         // eviction keeps alpha and evicts beta, whose last use is oldest.
+        // Use-time refresh is at one-day granularity, so the clock steps are whole days.
+        const DAY_MS = 24 * 60 * 60 * 1000;
         const lruDir = await nodeFs.mkdtemp(nodePath.join(nodeOs.tmpdir(), 'ic-role-verdicts-lru-'));
         try {
           const lru = createJobRoleScreenVerdictStore(lruDir, { maxEntries: 3 });
-          await lru.record(keyA, [{ title: 'alpha', outcome: 'match', reason: '', company: 'A' }], { now: 10 });
-          await lru.record(keyA, [{ title: 'beta', outcome: 'match', reason: '', company: 'B' }], { now: 20 });
-          await lru.record(keyA, [{ title: 'gamma', outcome: 'match', reason: '', company: 'C' }], { now: 30 });
-          assert((await lru.lookup(keyA, ['alpha'], { now: 40 })).size === 1, 'the older-inserted entry is readable at a later time');
-          await lru.record(keyA, [{ title: 'delta', outcome: 'match', reason: '', company: 'D' }], { now: 50 });
-          const survivors = await createJobRoleScreenVerdictStore(lruDir, { maxEntries: 3 }).lookup(keyA, ['alpha', 'beta', 'gamma', 'delta'], { now: 60 });
+          await lru.record(keyA, [{ title: 'alpha', outcome: 'match', reason: '', company: 'A' }], { now: 10 * DAY_MS });
+          await lru.record(keyA, [{ title: 'beta', outcome: 'match', reason: '', company: 'B' }], { now: 20 * DAY_MS });
+          await lru.record(keyA, [{ title: 'gamma', outcome: 'match', reason: '', company: 'C' }], { now: 30 * DAY_MS });
+          assert((await lru.lookup(keyA, ['alpha'], { now: 40 * DAY_MS })).size === 1, 'the older-inserted entry is readable at a later time');
+          await lru.record(keyA, [{ title: 'delta', outcome: 'match', reason: '', company: 'D' }], { now: 50 * DAY_MS });
+          const survivors = await createJobRoleScreenVerdictStore(lruDir, { maxEntries: 3 }).lookup(keyA, ['alpha', 'beta', 'gamma', 'delta'], { now: 60 * DAY_MS });
           assert(survivors.has('alpha'),
             `the recently-used entry must survive eviction even though it was inserted first, got ${JSON.stringify([...survivors.keys()].sort())}`);
           assert(!survivors.has('beta'),

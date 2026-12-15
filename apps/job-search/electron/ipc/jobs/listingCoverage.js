@@ -4,8 +4,8 @@
  * A coverage claim says: "the listings this platform returned for this search key, as seen at T, that were posted in
  * [from, to)". A later run whose window reaches back further than the platform's last natural-stop walk can lower
  * that platform's horizon to the uncovered days and take the covered days from the archive instead of walking their
- * results pages. Every platform switch is OFF by default (INFINITE_CANVAS_ARCHIVE_COVERAGE names the ones on) until
- * experiments E1 and E2 pass. With a switch off the plan is still computed when run-start evidence is on
+ * results pages. Every claim platform switch is ON by default (INFINITE_CANVAS_ARCHIVE_COVERAGE=0/off/false/none turns
+ * all off, a list adds platforms, `all` turns every claim platform on). With a switch off the plan is still computed when run-start evidence is on
  * (INFINITE_CANVAS_ARCHIVE_EVIDENCE=1) and reported as what it would have saved, so the evidence accumulates during
  * normal runs. Nothing here makes a provider call.
  *
@@ -35,15 +35,16 @@ export const COVERAGE_LOAD_LAG_MS = 30 * 60 * 1000;
 export const COVERAGE_PLAN_TIMEOUT_MS = 12000;
 export const COVERAGE_MAX_SERVED_KEYS = 5000;
 
-/** Gap lowering per platform. All OFF until experiments E1 and E2 pass (owner decision 2026-11-26). */
+/** Gap lowering per platform. ON by default (owner decision). */
 export const ARCHIVE_COVERAGE_DEFAULTS = Object.freeze({
-  indeed: false, ziprecruiter: false, linkedin: false, usajobs: false, dice: false,
+  indeed: true, ziprecruiter: true, linkedin: true, usajobs: true, dice: true,
 });
 
-/** Platforms whose gap lowering is on. `INFINITE_CANVAS_ARCHIVE_COVERAGE`: a comma list of platforms, or `all`. */
+/** Platforms whose gap lowering is on. `INFINITE_CANVAS_ARCHIVE_COVERAGE`: `0`/`off`/`false`/`none` = all off, a comma list adds platforms to the defaults, or `all`. */
 export function archiveCoveragePlatforms(env = process.env) {
   const raw = String(env?.INFINITE_CANVAS_ARCHIVE_COVERAGE ?? '').trim().toLowerCase();
   if (raw === 'all') return new Set(CLAIM_PLATFORMS);
+  if (['0', 'off', 'false', 'none'].includes(raw)) return new Set();
   const named = raw ? raw.split(/[\s,]+/).filter(id => CLAIM_PLATFORMS.has(id)) : [];
   return new Set([...Object.entries(ARCHIVE_COVERAGE_DEFAULTS).filter(([, on]) => on).map(([id]) => id), ...named]);
 }

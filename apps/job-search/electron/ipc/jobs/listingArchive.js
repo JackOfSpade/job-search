@@ -553,7 +553,7 @@ export function createListingArchiveRun({
   parametersFor = () => ({}), hostFor = () => null, windowDaysFor = () => null,
   now = Date.now, append = onArchiveAppend, load = queryListingArchiveSnapshot, mirrorActive = isBigQueryMirrorActive,
   snapshotTimeoutMs = ARCHIVE_SNAPSHOT_TIMEOUT_MS, logger = null,
-  claimsAllowed = true, snapshotEnabled = true,
+  claimsAllowed = true, snapshotEnabled = true, maxSightingsPerPlatform = ARCHIVE_MAX_SIGHTINGS,
   // Detail reuse: platforms whose archived text may be served, and the audit sampling (1 in N hits is still read live).
   servePlatforms = new Set(), auditEvery = ARCHIVE_AUDIT_EVERY, snapshotPlatforms = null,
 } = {}) {
@@ -582,6 +582,8 @@ export function createListingArchiveRun({
     audits: 0, auditMatches: 0, auditMismatches: 0, auditUnreadable: 0,
     auditMismatchTitle: 0, auditMismatchCompany: 0, auditMismatchLocation: 0, auditMismatchText: 0,
   });
+  const sightingsByPlatform = new Map(); // sourceId -> sightings kept
+  const droppedByPlatform = {}; // sourceId -> sightings dropped at the per-platform cap
   const sightings = []; // [{ sourceId, queryIndex, page, rank, key, posted }]
   const sightedKeys = new Map(); // sourceId -> Set(listingKey), for evidence
   const weakSighted = new Map(); // sourceId -> cards shown without a usable listing key (a claim cannot name them)
@@ -712,13 +714,19 @@ export function createListingArchiveRun({
   /** Cards a results page showed, before dedup (E1 and E2 evidence, and coverage proof). */
   const noteSighting = ({ sourceId, queryIndex, page, jobs, rankOffset = 0 }) => {
     if (typeof sourceId !== 'string' || !Number.isSafeInteger(queryIndex)) return;
+    if (!CLAIM_PLATFORMS.has(sourceId)) return; // platforms that can never claim need no sightings
     const offset = Number.isSafeInteger(rankOffset) && rankOffset > 0 ? rankOffset : 0;
     (Array.isArray(jobs) ? jobs : []).forEach((job, position) => {
       const key = archiveListingKey(job, sourceId);
       if (!key) { weakSighted.set(sourceId, (weakSighted.get(sourceId) || 0) + 1); return; }
       if (!sightedKeys.has(sourceId)) sightedKeys.set(sourceId, new Set());
       sightedKeys.get(sourceId).add(key);
-      if (sightings.length >= ARCHIVE_MAX_SIGHTINGS) { counts.sightingsDropped += 1; return; }
+      if ((sightingsByPlatform.get(sourceId) || 0) >= maxSightingsPerPlatform) {
+        counts.sightingsDropped += 1;
+        droppedByPlatform[sourceId] = (droppedByPlatform[sourceId] || 0) + 1;
+        return;
+      }
+      sightingsByPlatform.set(sourceId, (sightingsByPlatform.get(sourceId) || 0) + 1);
       sightings.push({ sourceId, queryIndex, page: Number.isSafeInteger(page) ? page : null, rank: offset + position + 1, key, posted: job?.posted });
     });
   };
@@ -872,10 +880,14 @@ export function createListingArchiveRun({
         const result = sourceResults?.[sourceId] || {};
         const reasonList = [...(result.stopReasons instanceof Set ? result.stopReasons : result.stopReasons || [])];
         if (reasonList.some(reason => CAP_STOP_REASONS.has(typeof reason === 'string' ? reason : reason?.stopReason))) capped.add(sourceId);
-        if (Number(result.errors) > 0) { claimsSkipped.errors = (claimsSkipped.errors || 0) + 1; continue; }
+        const skipFor = (reason) => {
+          const own = (claimsSkipped[sourceId] ||= {});
+          own[reason] = (own[reason] || 0) + 1;
+        };
+        if (Number(result.errors) > 0) { skipFor('errors'); continue; }
         // A card without a usable key cannot be named by a claim, and a dropped sighting leaves the span unprovable.
-        if (weakSighted.get(sourceId) > 0) { claimsSkipped['weak-key-sighting'] = (claimsSkipped['weak-key-sighting'] || 0) + 1; continue; }
-        if (counts.sightingsDropped > 0) { claimsSkipped['sightings-dropped'] = (claimsSkipped['sightings-dropped'] || 0) + 1; continue; }
+        if (weakSighted.get(sourceId) > 0) { skipFor('weak-key-sighting'); continue; }
+        if ((droppedByPlatform[sourceId] || 0) > 0) { skipFor('sightings-dropped'); continue; }
         const horizonDays = walkHorizonFor(sourceId);
         const sentDateParameter = ARCHIVE_DATE_KINDS[sourceId] === 'seconds' ? Math.floor(horizonDays * 86400) : horizonDays;
         const seenKeys = new Set();
@@ -888,7 +900,7 @@ export function createListingArchiveRun({
             cap: capped.has(sourceId) ? 1 : null, complete: runComplete && completed.has(sourceId),
             blocked: !completed.has(sourceId), sentDateParameter, sightingCount: sightedByKey.get(built.key)?.size ?? 0,
           });
-          if (claim) claims.push(claim); else claimsSkipped[skipped] = (claimsSkipped[skipped] || 0) + 1;
+          if (claim) claims.push(claim); else skipFor(skipped);
         }
       }
       counts.queued += safeAppend(claims);
@@ -943,6 +955,18 @@ export function createListingArchiveRun({
   /** Days a source's walk actually covers: the request's own unless the coverage plan lowered it. */
   const walkHorizonFor = (sourceId) => walkHorizons[sourceId] ?? windowDaysFor(sourceId);
 
+  /**
+   * claimsSkipped[platform][reason] = count. Per-reason totals stay readable as non-enumerable properties
+   * (claimsSkipped[reason]) for older readers; they are invisible to JSON and enumeration.
+   */
+  const claimsSkippedView = () => {
+    const view = Object.fromEntries(Object.entries(claimsSkipped).map(([platform, reasons]) => [platform, { ...reasons }]));
+    const totals = {};
+    for (const reasons of Object.values(claimsSkipped)) for (const [reason, n] of Object.entries(reasons)) totals[reason] = (totals[reason] || 0) + n;
+    for (const [reason, n] of Object.entries(totals)) if (!(reason in view)) Object.defineProperty(view, reason, { value: n, enumerable: false });
+    return view;
+  };
+
   /** What `lastRunSavings.archive` records. */
   const summary = ({ endedAt = now() } = {}) => ({
     version: 1,
@@ -956,7 +980,8 @@ export function createListingArchiveRun({
     snapshotPlatformFailureReasons: { ...(snapshot?.platformFailureReasons || {}) },
     searchKeys: Object.fromEntries(Object.entries(keysByPlatform).map(([platform, keys]) => [platform, keys.length])),
     written: { ...counts },
-    claimsSkipped: { ...claimsSkipped },
+    claimsSkipped: claimsSkippedView(),
+    sightingsDroppedByPlatform: { ...droppedByPlatform },
     detailReuse: {
       enabledPlatforms: [...servePlatforms].sort(),
       auditEvery: auditEvery > 0 ? auditEvery : 0,
