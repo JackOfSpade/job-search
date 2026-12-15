@@ -119,6 +119,18 @@ export function activityStatusText(sourceProgress) {
 }
 
 /**
+ * While searching, once every announced source of this run has finished (done,
+ * error or skipped), the remaining work is post-gather processing. Null when no
+ * source is announced yet or any source is still unfinished.
+ */
+export function allSourcesFinishedText(sourceProgress) {
+  const entries = Object.values(sourceProgress || {});
+  if (entries.length === 0) return null;
+  const finished = entries.every((entry) => entry && ['done', 'error', 'skipped'].includes(entry.status));
+  return finished ? 'Processing the jobs found...' : null;
+}
+
+/**
  * The log line's name for whatever holds the Coordinator lane: its label, or
  * its kind and id. A Coordinator holder is in its preparation turn.
  */

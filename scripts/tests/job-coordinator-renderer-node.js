@@ -58,7 +58,7 @@ import {
   buildSavingsView, formatMinutes, savingsShouldShow, SAVINGS_HINT_TEXT,
 } from '../../apps/job-search/src/nodes/jobcoordinator/savingsView.js';
 import {
-  COORDINATOR_LANE, describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText, siteWaitText, activityStatusText,
+  COORDINATOR_LANE, describeLaneWait, doneSummaryIsFromEarlierRun, joinOrStart, laneHolderForLog, laneWaitText, siteWaitText, activityStatusText, allSourcesFinishedText,
 } from '../../apps/job-search/src/nodes/jobcoordinator/runStatusView.js';
 import { createModuleRunQueue } from '../../shared/src/utils/moduleRunQueue.js';
 import {
@@ -1245,6 +1245,13 @@ export default [
       }), 'Reading full descriptions — Dice 0 of 539, LinkedIn 120 of 450');
       const node = fs.readFileSync('apps/job-search/src/nodes/JobCoordinatorNode.jsx', 'utf8');
       assert.ok(node.includes('activityStatusText(sourceProgress)'));
+      assert.equal(allSourcesFinishedText({}), null);
+      assert.equal(allSourcesFinishedText(undefined), null);
+      assert.equal(allSourcesFinishedText({ dice: { status: 'searching' } }), null);
+      assert.equal(allSourcesFinishedText({ dice: { status: 'done' }, linkedin: { status: 'error' }, indeed: { status: 'skipped' } }), 'Processing the jobs found...');
+      assert.equal(allSourcesFinishedText({ dice: { status: 'done' }, linkedin: { status: 'pending' } }), null);
+      assert.equal(allSourcesFinishedText({ dice: { status: 'done' }, linkedin: { status: 'searching' } }), null);
+      assert.ok(node.includes('allSourcesFinishedText(sourceProgress)'));
     },
   },
 ];

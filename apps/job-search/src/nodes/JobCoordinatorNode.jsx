@@ -33,7 +33,7 @@ import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
 import { CareerPanel, DonePanel, MemberList, PreSearchPanel, ProcessingPanel, ResumePanel, RunButton, SavingsPanel, SourcesReadyPanel } from './jobcoordinator/CoordinatorPanels';
 import { preSearchMarkerHasPendingStep, readPreSearchMarker } from './jobcoordinator/preSearchMarker';
 import { savingsShouldShow } from './jobcoordinator/savingsView';
-import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText, siteWaitText, activityStatusText } from './jobcoordinator/runStatusView';
+import { describeLaneWait, doneSummaryIsFromEarlierRun, laneWaitText, siteWaitText, activityStatusText, allSourcesFinishedText } from './jobcoordinator/runStatusView';
 import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure';
 import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
 import { careerChangeRefusal, careerReplacedNote, careerSourceNote } from '../../../../shared/src/utils/jobCoordinatorCareer';
@@ -290,7 +290,7 @@ function ActiveCoordinator({ id, data }) {
   const laneWait = hubState === 'queued' ? describeLaneWait({ snapshot: moduleRunQueue.snapshot, nodeId: id, getNode }) : null;
   const stateLabel = hubState === 'queued'
     ? laneWaitText(laneWait, STATE_LABELS.queued)
-    : (waitingForSites || readingDescriptions || STATE_LABELS[hubState]);
+    : (waitingForSites || readingDescriptions || (hubState === 'searching' ? allSourcesFinishedText(sourceProgress) : null) || STATE_LABELS[hubState]);
   // A Stop left a newer run unfinished: the summary shown is the earlier finished run's.
   const earlierRunShown = doneSummaryIsFromEarlierRun({ hubState, resumeOfferRunId: resumeOffer?.runId, lastRunId: data.lastRunSummary?.runId });
   const doneSummary = data.lastRunSummary
