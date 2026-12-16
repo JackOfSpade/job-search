@@ -896,6 +896,16 @@ async function countLines(file) {
   return total;
 }
 
+/** File names in the outbox failed/ folder: [] when the folder is missing, null when unknown (not configured or unreadable). */
+export async function listBigQueryOutboxFailedFiles() {
+  if (!config) return null;
+  try {
+    return await fs.promises.readdir(sub('failed'));
+  } catch (error) {
+    return error?.code === 'ENOENT' ? [] : null;
+  }
+}
+
 /** Rows waiting locally (open + sealed + failed), for diagnostics and tests. */
 export async function countBigQueryOutboxRows() {
   if (!config) return { open: 0, sealed: 0, failed: 0, buffered: bufferRows };

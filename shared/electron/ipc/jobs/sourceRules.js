@@ -823,6 +823,57 @@ export function mergeDescriptionRecoverySourceJobs(recoveryJobs, sourceId, updat
 }
 
 /**
+ * Append this source's rows that the recovery pool does not hold yet. Existing
+ * rows (and rows of other sources) are never changed; a key present twice in
+ * `newSourceJobs` is added once.
+ */
+export function appendNewDescriptionRecoverySourceJobs(recoveryJobs, sourceId, newSourceJobs) {
+  const base = Array.isArray(recoveryJobs) ? recoveryJobs : [];
+  const present = new Set(base.filter(job => job?.source === sourceId).map(sourceJobKey).filter(Boolean));
+  const added = [];
+  for (const job of Array.isArray(newSourceJobs) ? newSourceJobs : []) {
+    if (job?.source !== sourceId) continue;
+    const key = sourceJobKey(job);
+    if (!key || present.has(key)) continue;
+    present.add(key);
+    added.push(job);
+  }
+  return added.length > 0 ? [...base, ...added] : base;
+}
+
+/**
+ * Choose the rows a recovery Solve pass should enrich. A queued blocked query
+ * was never searched, so every provider row on it that the recovery pool does
+ * not hold is new and joins the deferred rows. `filterNewRows` applies the
+ * posted-since / history / applied filters (sync or async) to new rows only.
+ */
+export async function selectDescriptionRecoveryCandidates({
+  recoveryJobs, sourceId, providerRows, queuedQuery = false, filterNewRows = rows => rows,
+}) {
+  const partition = partitionResolvedDescriptionRecoveryCandidates(recoveryJobs, sourceId, providerRows);
+  if (!queuedQuery) return { candidates: partition.candidates, unavailable: partition.unavailable, newKeys: new Set() };
+  const known = new Set((Array.isArray(recoveryJobs) ? recoveryJobs : [])
+    .filter(job => job?.source === sourceId).map(sourceJobKey).filter(Boolean));
+  const seen = new Set();
+  const fresh = (Array.isArray(providerRows) ? providerRows : []).filter(job => {
+    const key = job?.source === sourceId ? sourceJobKey(job) : null;
+    if (!key || known.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const filtered = await filterNewRows(fresh);
+  const kept = Array.isArray(filtered) ? filtered : [];
+  const deferredKeys = new Set(partition.candidates.map(sourceJobKey));
+  const newRows = kept.filter(job => !deferredKeys.has(sourceJobKey(job)));
+  return {
+    candidates: [...partition.candidates, ...newRows],
+    // Deferred rows of OTHER queries are not expected on this page.
+    unavailable: [],
+    newKeys: new Set(newRows.map(sourceJobKey)),
+  };
+}
+
+/**
  * A resolve window often mounts only the first visible slice of a source. Merge
  * that slice into the persisted recovery universe before judging completion:
  * otherwise Google can return the same 10 already-complete rows and incorrectly

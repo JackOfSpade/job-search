@@ -144,11 +144,10 @@ function readHtmlTag(source, start) {
   // Comments and declarations have no tag name, but are still markup. An
   // unterminated comment consumes the remainder just as an HTML parser would.
   if (source.startsWith('<!--', start)) {
-    const normalClose = source.indexOf('-->', start + 4);
-    const bangClose = source.indexOf('--!>', start + 4);
-    const close = normalClose === -1 ? bangClose
-      : bangClose === -1 ? normalClose : Math.min(normalClose, bangClose);
-    return { kind: 'comment', end: close === -1 ? length : close + (close === bangClose ? 4 : 3) };
+    const closer = /--!?>/g;
+    closer.lastIndex = start + 4;
+    const match = closer.exec(source);
+    return { kind: 'comment', end: match ? match.index + match[0].length : length };
   }
   if (source[i] === '!' || source[i] === '?') {
     const boundary = findHtmlTagEnd(source, i + 1);

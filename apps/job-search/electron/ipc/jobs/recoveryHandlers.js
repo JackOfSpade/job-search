@@ -1,6 +1,6 @@
 import { getJobSourceResolveConfig } from './sourceResolveConfig.js';
 import { parsePostedDate } from '../../../../../shared/electron/ipc/jobDateFilter.js';
-import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, dedupByTitleCompany, filterJobsByDescriptionEvidence, preferDescribedRows, hasResolvedJobDescription, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, partitionResolvedDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
+import { ACTIVE_SOURCE_IDS, acceptProviderSearchResults, buildResolvedDescriptionWarning, consumeRecoveryBlockedUrl, dedupByTitleCompany, filterJobsByDescriptionEvidence, preferDescribedRows, hasResolvedJobDescription, indeedResumeTerminalCheckpoints, indeedResumeWalkComplete, linkedInBrowserUnavailableWarning, listingReadProgress, mergeDescriptionRecoverySourceJobs, mergeResolvedDescriptionRecoveryCandidate, nextDescriptionRecoveryGuidance, overlayResolvedRecoveryRows, appendNewDescriptionRecoverySourceJobs, selectDescriptionRecoveryCandidates, reconcileResolvedDescriptionRecovery, recoveryBlockedUrlsForSource, resolveSourceLabel, retiredListingKeys, snapshotDescriptionRecoveryJobs, sourceHealthWarningForRows } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { GOOGLE_APPLY_LINKS_RATE_LIMITED_CODE, buildPhysicalCardWalkPlan, enrichResolvedJobDescriptions, googleApplyLinksRateLimitedWarning, normalizeGoogleApplyOptions, preloadResolvedJobList, selectGoogleApplyUrl, withoutGlassdoorJobPageUrl } from '../browser/manualScraper.js';
 import { JOB_SEARCH_TEST_MODE } from '../../../../../shared/src/utils/jobSourceScope.js';
 import { applyMemberVerdicts, carryUnrunGroups, groupResumeByLocation, indeedGroupEndsResume, memberVerdictStamps, mergeIndeedGroupResults, orphanSoloRunRefusal, readCoordinatorRecoveryState, restampMemberVerdicts } from './coordinatorRecovery.js';
@@ -958,11 +958,15 @@ export function registerRecoveryHandlers(ctx) {
     const persistSourceRecoveryJobs = async (
       recoveryJobs,
       descriptionRecoveryState = sourceRecoverySnapshot?.descriptionRecoveryState,
+      { appendNew = false } = {},
     ) => {
       if (!sourceRecoverySnapshot || !sourceRecoveryCheckpointOwned) return;
-      const descriptionRecoveryJobs = mergeDescriptionRecoverySourceJobs(
+      const mergedRecoveryJobs = mergeDescriptionRecoverySourceJobs(
         snapshotDescriptionRecoveryJobs(sourceRecoverySnapshot), sourceId, recoveryJobs,
       );
+      const descriptionRecoveryJobs = appendNew
+        ? appendNewDescriptionRecoverySourceJobs(mergedRecoveryJobs, sourceId, recoveryJobs)
+        : mergedRecoveryJobs;
       const resolvedJobs = (await resolveGenericPostings(scoreSafeRowsWithBoardClosed(filterJobsByDescriptionEvidence(descriptionRecoveryJobs)))).jobs;
       // Keep the durable scoring snapshot on the same admission policy as the
       // reply below, with the main search's final dedup applied last; the
@@ -1046,33 +1050,20 @@ export function registerRecoveryHandlers(ctx) {
           const relevanceDropped = 0;
           let candidates;
           let unavailableRecoveryRows = [];
-          if (sourceRecoveryJobs.length > 0) {
-            // The recovery snapshot is already the current run's post-age,
-            // post-history universe. Target its unresolved identities directly;
-            // reapplying history here discards exactly the rows Solve must fix.
-            //
-            // Source-generic, not Google-only. A Glassdoor panel-429 strands
-            // rows exactly the same way, and the `else` branch below re-derives
-            // candidates by re-running age + history over whatever the reopened
-            // page happens to show — which can drop the very listings the user
-            // clicked Solve to recover. Note the reach is still bounded by what
-            // the reopened session has loaded: rows stranded deep in a long walk
-            // are matched only once their page is present, so a Solve pass
-            // recovers what is visible and leaves the rest for a later run
-            // (they are never written to seen-history, so they stay eligible).
-            const recoverySelection = partitionResolvedDescriptionRecoveryCandidates(
-              sourceRecoveryJobs, sourceId, providerRows,
-            );
-            candidates = recoverySelection.candidates;
-            unavailableRecoveryRows = recoverySelection.unavailable;
-          } else {
-            candidates = filterJobsByPostedSince(providerRows, activeSearchWindow.startTimestamp);
-            if (canvasFilePath && candidates.length > 0) {
+          // A queued blocked query was never searched: every row on it that the
+          // recovery pool lacks is new and must be kept, enriched and saved.
+          const queuedQuery = sourceRecoveryCheckpointOwned
+            && recoveryBlockedUrlsForSource(sourceRecoverySnapshot?.descriptionRecoveryState, sourceId).includes(url);
+          const usesRecoverySnapshot = sourceRecoveryJobs.length > 0 || queuedQuery;
+          let newRowKeys = new Set();
+          const filterNewRows = async rows => {
+            let kept = filterJobsByPostedSince(rows, activeSearchWindow.startTimestamp);
+            if (canvasFilePath && kept.length > 0) {
               const history = await loadSoloSeenHistory(canvasFilePath, nodeId);
-              candidates = dedupAgainstHistory(candidates, history).kept;
+              kept = dedupAgainstHistory(kept, history).kept;
               try {
-                const applied = filterAppliedListings(candidates, await loadAppliedListingKeys(canvasFilePath));
-                candidates = applied.kept;
+                const applied = filterAppliedListings(kept, await loadAppliedListingKeys(canvasFilePath));
+                kept = applied.kept;
                 if (applied.removed > 0) {
                   logger.info(`[Jobs][${nodeId}] Applied-listing filter: dropped ${applied.removed} listing(s) already applied to`);
                 }
@@ -1080,10 +1071,44 @@ export function registerRecoveryHandlers(ctx) {
                 logger.warn(`[Jobs][${nodeId}] Applied-listing filter unavailable: ${error?.message || error}`);
               }
             }
+            return kept;
+          };
+          // A blocked-query pass does not expect other queries' deferred rows,
+          // so it must not move the stored no-match streak.
+          const keepNoMatchStreak = outcome => {
+            if (!queuedQuery) return outcome;
+            const prev = sourceRecoverySnapshot?.descriptionRecoveryState?.[sourceId] || {};
+            const streak = Math.max(0, Number(prev.consecutiveNoMatchPasses) || 0);
+            return {
+              state: {
+                ...outcome.state,
+                consecutiveNoMatchPasses: streak,
+                unavailableSignature: prev.unavailableSignature ?? '',
+                unavailableCount: Number(prev.unavailableCount) || 0,
+              },
+              guidance: {
+                ...outcome.guidance,
+                consecutiveNoMatchPasses: streak,
+                recommendation: streak >= outcome.guidance.threshold ? 'skip' : 'retry',
+                unavailableCount: Number(prev.unavailableCount) || 0,
+              },
+            };
+          };
+          if (usesRecoverySnapshot) {
+            const selection = await selectDescriptionRecoveryCandidates({
+              recoveryJobs: sourceRecoveryJobs, sourceId, providerRows, queuedQuery, filterNewRows,
+            });
+            candidates = selection.candidates;
+            unavailableRecoveryRows = selection.unavailable;
+            newRowKeys = selection.newKeys;
+            // Non-queued pass: target only the deferred recovery identities;
+            // reapplying history would discard exactly the rows Solve must fix.
+          } else {
+            candidates = await filterNewRows(providerRows);
           }
           if (candidates.length === 0) {
             const recovery = reconcileResolvedDescriptionRecovery(sourceRecoveryJobs, sourceId, []);
-            const guidanceOutcome = nextDescriptionRecoveryGuidance(
+            const guidanceOutcome = keepNoMatchStreak(nextDescriptionRecoveryGuidance(
               sourceRecoverySnapshot?.descriptionRecoveryState?.[sourceId],
               {
                 unavailableRows: unavailableRecoveryRows,
@@ -1093,7 +1118,7 @@ export function registerRecoveryHandlers(ctx) {
                 empty: recovery.emptyRows.length,
                 completeTotal: recovery.completeRows.length,
               },
-            );
+            ));
             let persistenceWarning = null;
             if (sourceRecoveryCheckpointOwned && unavailableRecoveryRows.length > 0) {
               try {
@@ -1129,6 +1154,7 @@ export function registerRecoveryHandlers(ctx) {
               warning,
               meta: {
                 attempted: 0, targeted: 0, enriched: 0, succeeded: 0,
+                gatheredCount: 0,
                 completeTotal: recovery.completeRows.length,
                 empty: recovery.emptyRows.length, relevanceDropped,
                 providerRowsLoaded: providerRows.length,
@@ -1161,14 +1187,18 @@ export function registerRecoveryHandlers(ctx) {
             else emptyRows.push(withoutGlassdoorJobPageUrl(candidate));
           }
 
+          const newCandidates = candidates.filter(job => newRowKeys.has(sourceJobKey(job)));
           const recovery = reconcileResolvedDescriptionRecovery(
-            sourceRecoveryJobs,
+            appendNewDescriptionRecoverySourceJobs(sourceRecoveryJobs, sourceId, newCandidates),
             sourceId,
             [...completeRows, ...emptyRows],
           );
-          const resolvedCompleteRows = sourceRecoveryJobs.length > 0 ? recovery.completeRows : completeRows;
-          const resolvedEmptyRows = sourceRecoveryJobs.length > 0 ? recovery.emptyRows : emptyRows;
-          const guidanceOutcome = nextDescriptionRecoveryGuidance(
+          const resolvedCompleteRows = usesRecoverySnapshot ? recovery.completeRows : completeRows;
+          const resolvedEmptyRows = usesRecoverySnapshot ? recovery.emptyRows : emptyRows;
+          // Newly collected listings, including ones still waiting for a
+          // description: the card counts what was collected, not what is ready.
+          const gatheredCount = newCandidates.length;
+          const guidanceOutcome = keepNoMatchStreak(nextDescriptionRecoveryGuidance(
             sourceRecoverySnapshot?.descriptionRecoveryState?.[sourceId],
             {
               unavailableRows: unavailableRecoveryRows,
@@ -1179,14 +1209,14 @@ export function registerRecoveryHandlers(ctx) {
               empty: resolvedEmptyRows.length,
               completeTotal: resolvedCompleteRows.length,
             },
-          );
+          ));
           let persistenceWarning = null;
-          if (sourceRecoveryJobs.length > 0) {
+          if (usesRecoverySnapshot) {
             try {
               await persistSourceRecoveryJobs(recovery.recoveryJobs, {
                 ...(sourceRecoverySnapshot?.descriptionRecoveryState || {}),
                 [sourceId]: { ...(sourceRecoverySnapshot?.descriptionRecoveryState?.[sourceId] || {}), ...guidanceOutcome.state },
-              });
+              }, { appendNew: queuedQuery });
             } catch (error) {
               logger.warn(`[Jobs][${nodeId}] ${resolveSourceLabel(sourceId)} resolve could not persist the description recovery pool: ${error?.message || error}`);
               persistenceWarning = descriptionRecoveryPersistenceWarning(
@@ -1233,6 +1263,7 @@ export function registerRecoveryHandlers(ctx) {
             meta: {
               attempted: expanded?.attemptedCount ?? candidates.length,
               targeted: candidates.length,
+              ...(usesRecoverySnapshot ? { gatheredCount } : {}),
               enriched: completeRows.length,
               succeeded: completeRows.length,
               completeTotal: resolvedCompleteRows.length,
@@ -1678,6 +1709,11 @@ export function registerRecoveryHandlers(ctx) {
       // items. Other sources recover a visible subset and must merge, not
       // replace, or an unreached page would look like it vanished.
       replaceSourceItems: sourceId === 'google' && !!sourceRecoverySnapshot,
+      // Listings newly collected by this pass (recovery-snapshot path only);
+      // re-enriching existing rows counts 0.
+      ...(Number.isFinite(enrichmentMeta?.gatheredCount) && !readsEmployerPostings
+        ? { gatheredCount: enrichmentMeta.gatheredCount }
+        : {}),
       // Append semantics: this pass adds recovered rows, it does not restate the
       // source's full set. Reporting every evidence drop as removed deleted
       // listings an earlier Solve had already completed — see retiredListingKeys.

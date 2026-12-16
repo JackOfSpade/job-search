@@ -1273,9 +1273,9 @@ export const JobSourceCardNode = React.memo(function JobSourceCardNode({ id, dat
           code: 'description-query-blocked',
           severity: 'block',
           evidence: Number.isFinite(result.remainingBlockedCount) && result.remainingBlockedCount > 0
-            ? `${result.remainingBlockedCount} more blocked search quer${result.remainingBlockedCount === 1 ? 'y' : 'ies'} remain for this source.`
-            : 'An additional search query for this source was also blocked.',
-          suggestion: 'Solve is working through them in sequence — stay on this window and clear each challenge as it appears.',
+            ? `${result.remainingBlockedCount} more search quer${result.remainingBlockedCount === 1 ? 'y' : 'ies'} still to run for this source.`
+            : 'Another search query for this source is still to run.',
+          suggestion: 'Solve runs them in order. Clear a check if one appears.',
         } : null;
         // `gatheredCount` describes listings newly collected from a source, not
         // the card's changing description-ready/pending subset. A replacement

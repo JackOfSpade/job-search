@@ -910,7 +910,21 @@ export async function publishJobContinuationParentUpdate(canvasFilePath, args, {
       ],
       updatedAt: Date.now(),
     };
-    store.intents = store.intents.map(row => row.intentId === current.intentId ? updated : row);
+    const siblingUpdates = updated.parentArtifactUpdates;
+    store.intents = store.intents.map(row => {
+      if (row.intentId === current.intentId) return updated;
+      // A sibling source recovery pinned to the same bytes must survive this
+      // rewrite; a sibling that was already stale stays stale.
+      if (row?.kind !== 'source-recovery'
+        || row.parentRunId !== current.parentRunId
+        || row.parentArtifactSlot !== current.parentArtifactSlot
+        || row.careerSnapshotId !== current.careerSnapshotId
+        || row.sourceId === current.sourceId || row.terminalResult
+        || !sameAuthorityReceipt(row.operationAuthority, current.operationAuthority)) return row;
+      const permitted = [row.parentArtifactFingerprint, ...(row.parentArtifactUpdates || []).map(update => update.digest)];
+      if (!permitted.includes(priorDigest)) return row;
+      return { ...row, parentArtifactUpdates: siblingUpdates.map(update => ({ ...update })), updatedAt: updated.updatedAt };
+    });
     await atomicWrite(filePath, store);
     execution.intent = updated;
     return publish(stagePublication, record);

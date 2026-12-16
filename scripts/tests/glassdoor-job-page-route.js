@@ -34,6 +34,7 @@ import { glassdoorJobPageIneligibleCode, glassdoorJobPageTarget, withoutGlassdoo
 import { describeDescriptionRouteIneligible } from '../../shared/electron/ipc/browser/manualScraper/scrapeTelemetry.js';
 import { glassdoorCountryDomain } from '../../shared/electron/ipc/browser/manualScraper/walkRules.js';
 import { sourceJobKey } from '../../shared/src/utils/jobIdentity.js';
+import { appendNewDescriptionRecoverySourceJobs, selectDescriptionRecoveryCandidates } from '../../shared/electron/ipc/jobs/sourceRules.js';
 
 const LIST_URL = 'https://www.glassdoor.ca/Job/canada-architect-jobs.htm';
 const cfg = DESC_CONFIGS.glassdoor;
@@ -934,6 +935,45 @@ export default [
       } finally {
         fake.close();
       }
+    },
+  },
+  {
+    name: 'Solve on a queued blocked query keeps new rows next to the deferred ones; an unqueued pass keeps only deferred rows',
+    async run() {
+      const complete = row(1, { snippet: LONG, description: LONG });
+      const deferred = row(2);
+      const pool = [complete, deferred];
+      const provider = [row(2), row(3), row(4), row(3), { ...row(5), source: 'google' }];
+      const queued = await selectDescriptionRecoveryCandidates({
+        recoveryJobs: pool, sourceId: 'glassdoor', providerRows: provider, queuedQuery: true,
+      });
+      assert.deepEqual(queued.candidates.map(sourceJobKey), [row(2), row(3), row(4)].map(sourceJobKey));
+      assert.deepEqual([...queued.newKeys].sort(), [row(3), row(4)].map(sourceJobKey).sort());
+      assert.deepEqual(queued.unavailable, [], 'deferred rows of other queries are not reported');
+      const plain = await selectDescriptionRecoveryCandidates({
+        recoveryJobs: pool, sourceId: 'glassdoor', providerRows: provider, queuedQuery: false,
+      });
+      assert.deepEqual(plain.candidates.map(sourceJobKey), [sourceJobKey(row(2))]);
+      assert.equal(plain.newKeys.size, 0);
+      const filtered = await selectDescriptionRecoveryCandidates({
+        recoveryJobs: pool, sourceId: 'glassdoor', providerRows: provider, queuedQuery: true,
+        filterNewRows: rows => rows.filter(job => sourceJobKey(job) !== sourceJobKey(row(4))),
+      });
+      assert.deepEqual([...filtered.newKeys], [sourceJobKey(row(3))]);
+    },
+  },
+  {
+    name: 'appendNewDescriptionRecoverySourceJobs adds this source\'s new rows once and leaves other sources untouched',
+    run() {
+      const other = { ...row(9), source: 'google' };
+      const pool = [row(1), other];
+      const next = appendNewDescriptionRecoverySourceJobs(pool, 'glassdoor', [
+        row(1, { title: 'changed' }), row(3), row(3), { ...row(7), source: 'google' },
+      ]);
+      assert.deepEqual(next.map(job => `${job.source}:${sourceJobKey(job)}`),
+        [`glassdoor:${sourceJobKey(row(1))}`, `google:${sourceJobKey(other)}`, `glassdoor:${sourceJobKey(row(3))}`]);
+      assert.equal(next[0].title, row(1).title, 'existing rows are not rewritten');
+      assert.equal(appendNewDescriptionRecoverySourceJobs(pool, 'glassdoor', [row(1)]), pool);
     },
   },
 ];

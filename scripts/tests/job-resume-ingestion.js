@@ -2762,7 +2762,7 @@ export default [
         && generic.includes('removedItemKeys: retiredListingKeys(descriptionEvidence.dropped, boardClosedRetirement(officialResolution))')
         && generic.includes('reconcileResolvedDescriptionRecovery(')
         && generic.includes('preloadResolvedJobList(page, sourceId, inlineExtractorJS, signal)')
-        && generic.includes('partitionResolvedDescriptionRecoveryCandidates(')
+        && generic.includes('selectDescriptionRecoveryCandidates({')
         && generic.includes('nextDescriptionRecoveryGuidance(')
         && generic.includes('[sourceId]: { ...(sourceRecoverySnapshot?.descriptionRecoveryState?.[sourceId] || {}), ...guidanceOutcome.state }')
         && generic.includes('consecutiveNoMatchPasses: guidanceOutcome.guidance.consecutiveNoMatchPasses')
@@ -2816,7 +2816,9 @@ export default [
         && jobsSource.includes("outcome: 'rejected'")
         && jobsSource.includes('return blocked;'),
       'only Google is hard-blocked by a missing/stale/row-less snapshot — every other source falls through to the ordinary resolve path rather than wedging on Solve, while rejected passes are recorded for diagnostics');
-      assert(jobsSource.includes('if (sourceRecoveryJobs.length > 0) {\n            // The recovery snapshot is already the current run')
+      assert(jobsSource.includes('const usesRecoverySnapshot = sourceRecoveryJobs.length > 0 || queuedQuery;')
+        && jobsSource.includes('if (usesRecoverySnapshot) {\n            const selection = await selectDescriptionRecoveryCandidates({')
+        && readJobsSource('sourceRules').includes('const partition = partitionResolvedDescriptionRecoveryCandidates(recoveryJobs, sourceId, providerRows);')
         && !jobsSource.includes("if (sourceId === 'google' && sourceRecoveryJobs.length > 0) {"),
       'candidate selection targets the snapshot identities for any source that has them, instead of re-running age + history over the reopened page');
       assert(jobsSource.includes("replaceSourceItems: sourceId === 'google' && !!sourceRecoverySnapshot,"),

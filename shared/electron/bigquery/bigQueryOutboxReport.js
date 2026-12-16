@@ -9,7 +9,7 @@
  *
  * The save that runs at quit is in bigQueryQuitLog.js ("BigQuery Saves at Quit").
  */
-import { countBigQueryOutboxRows, isBigQueryOutboxConfigured, readBigQueryOutboxState } from './bigQueryOutbox.js';
+import { countBigQueryOutboxRows, isBigQueryOutboxConfigured, listBigQueryOutboxFailedFiles, readBigQueryOutboxState } from './bigQueryOutbox.js';
 
 export const BIGQUERY_FLUSHES_MAX = 40;
 const FLUSHES_SHOWN = 12;
@@ -43,11 +43,12 @@ export function recordBigQueryFlush({ at = Date.now(), ms = null, result = null,
 /** The outbox's saved state and what waits locally, read now (async), for bigQueryOutboxMarkdown. */
 export async function readBigQueryOutboxEvidence() {
   if (!isBigQueryOutboxConfigured()) return { configured: false };
-  const [state, waiting] = await Promise.all([
+  const [state, waiting, failedFiles] = await Promise.all([
     readBigQueryOutboxState().catch(() => null),
     countBigQueryOutboxRows().catch(() => null),
+    listBigQueryOutboxFailedFiles().catch(() => null),
   ]);
-  return { configured: true, state: state || {}, waiting, readAt: Date.now() };
+  return { configured: true, state: state || {}, waiting, failedFiles: Array.isArray(failedFiles) ? failedFiles : null, readAt: Date.now() };
 }
 
 /** Tests only. */
@@ -55,6 +56,18 @@ export function resetBigQueryFlushes() { flushes.length = 0; }
 
 const iso = at => { try { return new Date(at).toISOString(); } catch { return '—'; } };
 const ago = (at, now) => (Number(at) > 0 ? `${Math.max(0, Math.round((now - Number(at)) / 1000))}s ago` : 'never');
+
+/** Whether a partly loaded batch's kept copy is in failed/ now; nothing is claimed when the listing is unknown. */
+function keptNote(entry, failedFiles) {
+  const mode = entry.partialBatchRetained;
+  if (!mode || !Array.isArray(failedFiles)) return '';
+  const rows = mode === 'rows';
+  const file = rows ? `${entry.name}.rejected` : entry.name;
+  if (entry.name && failedFiles.includes(file)) {
+    return rows ? ' · rejected row(s) retained in failed/ (batch too large to keep)' : ' · source batch retained in failed/ for diagnosis';
+  }
+  return ' · no kept copy is in failed/ now';
+}
 
 /**
  * The bug-report section. `evidence` from readBigQueryOutboxEvidence; without
@@ -87,7 +100,7 @@ export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list
       if (failed.length) {
         lines.push(`- Batches not fully loaded (outbox lifetime, newest ${Math.min(failed.length, FAILED_BATCHES_SHOWN)} shown): ${rejected.length} rejected · ${partial.length} loaded without their unreadable rows`);
         for (const entry of failed.slice(-FAILED_BATCHES_SHOWN).reverse()) {
-          lines.push(`    - ${iso(entry.at)} · \`${entry.table || '?'}\` · ${num(entry.rows)} row(s) · ${entry.loadedSkippingBadRows ? `loaded, skipped ${entry.badRecords == null ? 'an unknown number of' : num(entry.badRecords)} row(s)${entry.partialBatchRetained === 'rows' ? ' · rejected row(s) retained in failed/ (batch too large to keep)' : entry.partialBatchRetained ? ' · source batch retained in failed/ for diagnosis' : ''}` : '**rejected**'}: ${String(entry.rowError || entry.error || '').slice(0, 200)}`);
+          lines.push(`    - ${iso(entry.at)} · \`${entry.table || '?'}\` · ${num(entry.rows)} row(s) · ${entry.loadedSkippingBadRows ? `loaded, skipped ${entry.badRecords == null ? 'an unknown number of' : num(entry.badRecords)} row(s)${keptNote(entry, evidence?.failedFiles)}` : '**rejected**'}: ${String(entry.rowError || entry.error || '').slice(0, 200)}`);
         }
       }
     }

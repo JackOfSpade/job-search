@@ -776,4 +776,33 @@ export default [
       });
     },
   },
+  {
+    name: 'html comments: both closers end a comment and the earlier closer wins',
+    async run() {
+      const flat = html => stripHtmlToText(html).replace(/\s+/g, ' ').trim();
+      assert.equal(flat('alpha <!-- hidden --> beta'), 'alpha beta');
+      assert.equal(flat('alpha <!-- hidden --!> beta'), 'alpha beta');
+      assert.equal(flat('alpha <!-- one --!> beta --> gamma'), 'alpha beta --> gamma');
+      assert.equal(flat('alpha <!-- one --> beta --!> gamma'), 'alpha beta --!> gamma');
+    },
+  },
+  {
+    name: 'html comments: an unterminated comment drops the rest',
+    async run() {
+      const flat = html => stripHtmlToText(html).replace(/\s+/g, ' ').trim();
+      assert.equal(flat('alpha <!-- never closed beta gamma'), 'alpha');
+      assert.equal(flat('alpha <!-- closed --> beta <!-- open --! > gamma'), 'alpha beta');
+    },
+  },
+  {
+    name: 'html comments: many comments without a bang closer scan in linear time',
+    async run() {
+      const html = 'x<!--a-->'.repeat(100000);
+      const started = Date.now();
+      const text = stripHtmlToText(html);
+      const elapsed = Date.now() - started;
+      assert.equal(text.replace(/\s+/g, ''), 'x'.repeat(100000));
+      assert.ok(elapsed < 3000, `100,000 comments took ${elapsed} ms`);
+    },
+  },
 ];

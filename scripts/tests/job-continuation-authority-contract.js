@@ -290,6 +290,91 @@ export async function runSourceRecoveryPublicationContract() {
   }
 }
 
+export async function runSiblingSourceRecoveryPublicationContract() {
+  const sender = { once() {} };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ic-sibling-publication-'));
+  const canvasFilePath = path.join(dir, 'canvas.json');
+  const leases = [];
+  try {
+    await fs.writeFile(canvasFilePath, '{}');
+    const careerSnapshotId = 'a'.repeat(64);
+    const operationAuthority = (await claimJobAnalysisOperationAuthority({
+      canvasFilePath, hubId: 'hub', operationId: 'sibling-publication-contract',
+      semanticBase: { kind: 'search', careerSnapshotId },
+    })).receipt;
+    const row = { source: 'linkedin', title: 'Engineer', company: 'Example', url: 'https://example.invalid/job', snippet: 'Job description. '.repeat(50) };
+    const snapshot = buildJobAnalysisSnapshot({
+      jobs: [row], descriptionRecoveryJobs: [row], profile: {}, careerData: {}, careerSnapshotId,
+      operationAuthority, nodeId: 'hub', snapshotContext: { sourceHubId: 'hub', runId: 'run', canvasFilePath },
+    }).snapshot;
+    await __saveJobAnalysisSnapshotForTests(snapshot);
+    assert.equal((await __createDescriptionRecoveryCheckpointForTests(snapshot)).saved, true);
+    const jsonPath = getJobAnalysisPaths(canvasFilePath, null, 'hub').jsonPath;
+    const begin = async sourceId => {
+      const begun = await beginJobContinuation(canvasFilePath, {
+        nodeId: 'hub', parentRunId: 'run', profileFingerprint: 'c'.repeat(64),
+        kind: 'source-recovery', operation: 'resolve-job-source', sourceId,
+        careerSnapshotId, operationAuthority, recoveryMode: 'manual', now: Date.now(),
+      });
+      assert.equal(begun.ok, true, JSON.stringify(begun));
+      return begun.intent;
+    };
+    const claim = async intent => {
+      const execution = await claimJobContinuation(canvasFilePath, { ...intent, allowManualResume: true }, { sender });
+      assert.equal(execution.ok, true, JSON.stringify(execution));
+      leases.push(execution);
+      return {
+        nodeId: 'hub', parentRunId: 'run', intentId: execution.intent.intentId, leaseToken: execution.leaseToken,
+        operation: 'resolve-job-source', careerSnapshotId, operationAuthority,
+        parentArtifactFingerprint: execution.intent.parentArtifactFingerprint,
+      };
+    };
+    const publish = async (ownership, marker) => {
+      const bytes = `${JSON.stringify({ ...snapshot, marker })}\n`;
+      const digest = sha(bytes);
+      const published = await publishJobContinuationParentUpdate(canvasFilePath, {
+        ...ownership, nextParentArtifactFingerprint: digest,
+      }, { sender }, async stage => {
+        await stage({ publications: [{ slot: 'current', digest }] });
+        await fs.writeFile(jsonPath, bytes, { mode: 0o600 });
+        return { saved: true };
+      });
+      return { published, digest };
+    };
+    const validate = ownership => validateJobContinuationAuthority(canvasFilePath, ownership, { sender });
+    const intentA = await begin('linkedin');
+    const intentB = await begin('indeed');
+    assert.equal(intentA.parentArtifactFingerprint, intentB.parentArtifactFingerprint, 'both intents pin the same sealed parent');
+    const a = await claim(intentA);
+    const b = await claim(intentB);
+    const first = await publish(a, 'published-by-a');
+    assert.equal(first.published.saved, true, JSON.stringify(first.published));
+    assert.equal((await validate(a)).ok, true, 'the publisher stays admitted');
+    const bValid = await validate(b);
+    assert.equal(bValid.ok, true, `sibling claimed before the publication is not fenced: ${JSON.stringify(bValid)}`);
+    const [storedB] = (await listJobContinuations(canvasFilePath, 'hub')).filter(intent => intent.intentId === b.intentId);
+    assert.equal(storedB.parentArtifactFingerprint, b.parentArtifactFingerprint, 'a sibling keeps its original pin');
+    const second = await publish(b, 'published-by-b');
+    assert.equal(second.published.saved, true, JSON.stringify(second.published));
+    const third = await publish(a, 'published-by-a-again');
+    assert.equal(third.published.saved, true, `the first publisher can publish again: ${JSON.stringify(third.published)}`);
+    assert.equal((await validate(a)).ok, true);
+    assert.equal((await validate(b)).ok, true);
+    // Bytes replaced by something that is not a sibling publication stay refused.
+    await __saveJobAnalysisSnapshotForTests({ ...snapshot, marker: 'unregistered-rewrite' });
+    const staleA = await validate(a);
+    const staleB = await validate(b);
+    assert.equal(staleA.ok, false, 'an unrelated rewrite still supersedes the publisher');
+    assert.equal(staleB.ok, false, 'an unrelated rewrite still supersedes the sibling');
+    assert.equal(staleB.reason, 'parent-artifact-superseded', JSON.stringify(staleB));
+    const refused = await publish(b, 'after-unrelated-rewrite');
+    assert.notEqual(refused.published.saved, true, 'a stale sibling cannot publish');
+  } finally {
+    for (const lease of leases) releaseJobContinuationExecution(lease.intent.intentId, lease.leaseToken, sender);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Report 2026-11-19: three Solves on LinkedIn each left a ~10 MB terminal
  * result in the sidecar, the fourth write crossed the file limit, and every
@@ -698,6 +783,9 @@ export default [{
   name: 'source recovery publication preserves authority and exact restart replay for LinkedIn and generic rebuilds',
   run: runSourceRecoveryPublicationContract,
 }, {
+  name: 'sibling source recoveries of one run do not fence each other when one publishes the parent',
+  run: runSiblingSourceRecoveryPublicationContract,
+}, {
   name: 'repeated Solves on one source retire superseded saved results instead of overflowing the continuation file',
   run: runRepeatedSolveRetirementContract,
 }, {
@@ -711,6 +799,7 @@ export default [{
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runJobContinuationAuthorityContract();
   await runSourceRecoveryPublicationContract();
+  await runSiblingSourceRecoveryPublicationContract();
   await runRepeatedSolveRetirementContract();
   await runLargeParentArtifactContract();
   await runCoordinatorPauseSealContract();

@@ -51,6 +51,50 @@ export default [{
     resetBigQueryFlushes();
   },
 }, {
+  name: 'bigquery outbox report: a kept copy is claimed only when the file is in failed/',
+  async run() {
+    const batch = (name, retained) => ({ at: NOW, table: 'files', rows: 2, name, loadedSkippingBadRows: true, badRecords: 1, partialBatchRetained: retained, rowError: 'bad' });
+    const render = (failedFiles, entries) => bigQueryOutboxMarkdown({ configured: true, state: { failedBatches: entries }, ...(failedFiles === undefined ? {} : { failedFiles }) }, { now: NOW });
+    const entries = [batch('a.ndjson', true), batch('b.ndjson', 'rows')];
+    const present = render(['a.ndjson', 'b.ndjson.rejected'], entries);
+    assert.match(present, /source batch retained in failed\/ for diagnosis/);
+    assert.match(present, /rejected row\(s\) retained in failed\/ \(batch too large to keep\)/);
+    assert.doesNotMatch(present, /no kept copy/);
+    const wrongFile = render(['b.ndjson', 'a.ndjson.rejected'], entries);
+    assert.doesNotMatch(wrongFile, /retained in failed\//);
+    assert.equal(wrongFile.match(/no kept copy is in failed\/ now/g).length, 2);
+    const absent = render([], entries);
+    assert.doesNotMatch(absent, /retained in failed\//);
+    assert.equal(absent.match(/no kept copy is in failed\/ now/g).length, 2);
+    for (const unknown of [null, undefined]) {
+      const text = render(unknown, entries);
+      assert.doesNotMatch(text, /retained in failed\//);
+      assert.doesNotMatch(text, /no kept copy/);
+    }
+  },
+}, {
+  name: 'bigquery outbox report: the evidence lists failed/ (missing folder is empty)',
+  async run() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'outbox-report-'));
+    try {
+      configureBigQueryOutbox({ root, app: 'job-search' });
+      const none = await readBigQueryOutboxEvidence();
+      assert.deepEqual(none.failedFiles, []);
+      const dir = path.join(root, 'bigquery-outbox', 'failed');
+      const found = [];
+      const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) { if (e.name === 'failed') found.push(path.join(d, e.name)); walk(path.join(d, e.name)); } } };
+      walk(root);
+      assert.ok(found.length <= 1);
+      const failedDir = found[0] || dir;
+      fs.mkdirSync(failedDir, { recursive: true });
+      fs.writeFileSync(path.join(failedDir, 'x.ndjson'), '{}\n');
+      assert.deepEqual((await readBigQueryOutboxEvidence()).failedFiles, ['x.ndjson']);
+    } finally {
+      configureBigQueryOutbox({ root: null });
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+}, {
   name: 'bigquery outbox report: the evidence reads the real outbox, counting rows still waiting',
   async run() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'outbox-report-'));
