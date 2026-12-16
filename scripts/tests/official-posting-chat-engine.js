@@ -580,6 +580,7 @@ export default [
       assert.ok(!hostLeads(a.prompt).some(lead => lead.url.includes('evil.example')), 'a link in the scraped listing is never a lead');
       assert.ok(a.prompt.indexOf('BEGIN HOST LEADS JSON') < a.prompt.indexOf('BEGIN UNTRUSTED SCRAPED LISTING JSON'));
       assert.deepEqual(a.responseSchema.properties.choice.enum, ['P1', 'P2', 'other', 'none', 'uncertain']);
+      assert.ok(a.prompt.includes('Only text actually present in those four fields you returned counts: a header, sidebar or metadata line of the page (team, work type, job ID, or a joined line of these) is not in them unless you copied it into one, so never quote it otherwise. scrapedQuote comes only from the scraped evidenceText, never from the posting page'));
     },
   },
   {

@@ -1418,6 +1418,13 @@ export default [
         assert.match(warned, /2 listing\(s\) were not in this Board's record as scored and were not marked seen: 0 shown \(none\), 2 kept below 70 \(1 withdrawn, 1 missing\)/u);
         assert.ok(lines.info.some(line => line.includes('1 hidden listing(s) were filtered since the Board\'s list was built')), lines.info.join('\n'));
         assert.ok(lines.info.some(line => line.includes('1 hidden listing(s) expired (14 days)')));
+        // Rows dropped for another reason: the warning names the stored reason codes with counts.
+        await appendBoardListingRecords(storePath, [row(6, 'dropped', { reason: 'role' }), row(7, 'dropped', { reason: 'role' }), row(8, 'dropped', { reason: 'seen' }), row(10, 'dropped')], { now: T0 });
+        lines.info.length = 0; lines.warn.length = 0;
+        await call('record-board-shown-listings', { shown: [{ key: 'k8' }], hiddenKeys: ['k6', 'k7', 'k10'] });
+        const droppedWarn = lines.warn.find(line => line.includes('not marked seen'));
+        assert.ok(droppedWarn, lines.warn.join('\n'));
+        assert.ok(droppedWarn.endsWith('were not marked seen: 1 shown (1 dropped for another reason: seen 1), 3 kept below 70 (3 dropped for another reason: role 2, unrecorded 1)'), droppedWarn);
       } finally {
         logger.info = info; logger.warn = warn;
         configureSharedAppDataRoot(null);

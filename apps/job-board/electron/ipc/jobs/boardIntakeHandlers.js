@@ -1234,7 +1234,16 @@ export function registerBoardIntakeHandlers(ctx) {
     let refusedHidden = 0;
     // What became of each refused listing (classifyRefusedBoardRow).
     const refusedWhy = { shown: {}, hidden: {} };
-    const noteRefused = (list, stored) => { const why = classifyRefusedBoardRow(stored); refusedWhy[list][why] = (refusedWhy[list][why] || 0) + 1; };
+    // The stored reason of rows classified 'dropped' (fixed codes only; anything else is 'unrecorded').
+    const droppedReasons = { shown: {}, hidden: {} };
+    const noteRefused = (list, stored) => {
+      const why = classifyRefusedBoardRow(stored);
+      refusedWhy[list][why] = (refusedWhy[list][why] || 0) + 1;
+      if (why === 'dropped') {
+        const code = typeof stored?.reason === 'string' && /^[a-z][a-z-]{0,30}$/u.test(stored.reason) ? stored.reason : 'unrecorded';
+        droppedReasons[list][code] = (droppedReasons[list][code] || 0) + 1;
+      }
+    };
     const recordRows = (stored, identityRows) => {
       for (const row of identityRows) {
         const next = { source: text(row?.source), company: text(row?.company), title: text(row?.title), location: text(row?.location), url: text(row?.url) };
@@ -1303,10 +1312,15 @@ export function registerBoardIntakeHandlers(ctx) {
     if (filteredHidden > 0) logger.info(`[BoardIntake][${nodeId}] ${filteredHidden} hidden listing(s) were filtered since the Board's list was built and were not marked seen`);
     const unexpected = refused - expiredHidden - filteredHidden;
     if (unexpected > 0) {
-      const why = counts => ['expired', 'withdrawn', 'dropped', 'filtered', 'rejudged', 'missing'].filter(key => counts[key] > 0)
-        .map(key => `${counts[key]} ${{ expired: 'expired', withdrawn: 'withdrawn', dropped: 'dropped for another reason', filtered: 'filtered', rejudged: 're-judged', missing: 'missing' }[key]}`).join(', ') || 'none';
+      const why = (counts, reasons) => ['expired', 'withdrawn', 'dropped', 'filtered', 'rejudged', 'missing'].filter(key => counts[key] > 0)
+        .map(key => {
+          const label = `${counts[key]} ${{ expired: 'expired', withdrawn: 'withdrawn', dropped: 'dropped for another reason', filtered: 'filtered', rejudged: 're-judged', missing: 'missing' }[key]}`;
+          if (key !== 'dropped') return label;
+          const parts = Object.entries(reasons).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([code, n]) => `${code} ${n}`);
+          return parts.length ? `${label}: ${parts.join(', ')}` : label;
+        }).join(', ') || 'none';
       const { expired: _expired, filtered: _filtered, ...hiddenOther } = refusedWhy.hidden;
-      logger.warn(`[BoardIntake][${nodeId}] ${unexpected} listing(s) were not in this Board's record as scored and were not marked seen: ${refused - refusedHidden} shown (${why(refusedWhy.shown)}), ${refusedHidden - expiredHidden - filteredHidden} kept below 70 (${why(hiddenOther)})`);
+      logger.warn(`[BoardIntake][${nodeId}] ${unexpected} listing(s) were not in this Board's record as scored and were not marked seen: ${refused - refusedHidden} shown (${why(refusedWhy.shown, droppedReasons.shown)}), ${refusedHidden - expiredHidden - filteredHidden} kept below 70 (${why(hiddenOther, droppedReasons.hidden)})`);
     }
     return { success: true, written: Number(result?.written) || 0, refused, hidden: hiddenWritten, hiddenAlready, acknowledged };
   });
