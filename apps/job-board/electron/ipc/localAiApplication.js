@@ -59,7 +59,7 @@ import { ABSENT_DOCUMENT_FIT, applicationDocumentLabel, evidenceResumeForLetter,
 import { WRITE_VERIFY_PROTOCOL, WRITE_VERIFY_STAGES, WRITE_VERIFY_MAX_CORRECTIONS, WRITE_VERIFY_MAX_FIT_CORRECTIONS, acceptedWriteVerifyCandidates, droppedCandidateFindings, factCorrectionTransition, fullApprovedHand, initialWriteVerifyState, isWriteVerifyJob, appendWriteVerifyRejection, writeVerifyRankingErrors, writeVerifyRankingShapeError, writeVerifyRankingReasonErrors, writeVerifyCandidateCount, writeVerifyNextAfterCandidate, writeVerifyPrompt, writeVerifySourcePrompt, writeVerifySkillIndex, writeVerifyDroppedSkillErrors, writeVerifyStageKey, writeVerifyFactFindingErrors, writeVerifyChangedFindingErrors, writeVerifyDocumentsForPrompt } from './applicationWriteVerify.js';
 import { applicationProtocolSetting } from '../../../../shared/electron/ipc/applicationProtocolSetting.js';
 import { targetIdentityNameLicensed, validateSharedApplicationContent } from './applicationTruthGates.js';
-import { SESSION_DUE_COUNT, improvementSessionCount } from './applicationEditLog.js';
+import { SESSION_DUE_COUNT, improvementSessionCount, resumeNoteTimes } from './applicationEditLog.js';
 import { targetEmploymentFrames } from './applicationEmploymentGuard.js';
 export { targetEmploymentFrames } from './applicationEmploymentGuard.js';
 import { v2RejectionEvidencePaths } from './applicationV2RejectionEvidence.js';
@@ -10407,13 +10407,13 @@ export async function savedResumeTextForCoverStart(canvas, receipt) {
   } catch { return ''; }
 }
 
-import { resumeRecordOf, resumeReuseStampFor } from './resumeReuse.js';
+import { resumeRecordOf, resumeReuseStampFor, resumeTextSha256, reuseResumeTextFromHtml } from './resumeReuse.js';
 import { registerResumeReuseHandlers } from './resumeReuseHandlers.js';
 
 export async function writeLocalAiTerminalReceipt({
   canvasRoot, canvasFilePath, jobId, resultRaw, resumeFit, coverLetterFit, targetPageCount, outputDir,
   pasteRejectionTrace = [], selectedModelEffort = null, job = null, documentScope = null,
-  reuseStamp = null, reusedFrom = null, checked = null,
+  reuseStamp = null, reusedFrom = null,
 }) {
   const receiptsRoot = await ensureLocalAiHandoffReceiptsRoot(canvasRoot);
   // The private job folder is deleted right after this receipt is written, so
@@ -10456,7 +10456,6 @@ export async function writeLocalAiTerminalReceipt({
     // Only a résumé-bearing receipt carries a reuse stamp; cover-only never does.
     ...(documentScope !== 'cover' && reuseStamp ? { reuseStamp } : {}),
     ...(documentScope !== 'cover' && reusedFrom ? { reusedFrom } : {}),
-    ...(documentScope !== 'cover' && checked ? { checked } : {}),
     // This is a durable diagnostic projection, deliberately separate from
     // generated output and limited to the metadata-only row whitelist.
     pasteRejectionTrace: {
@@ -10465,6 +10464,14 @@ export async function writeLocalAiTerminalReceipt({
     },
     message: measuredTargetsMessage({ documentScope, resumeFit, coverLetterFit, targetPageCount }),
   };
+  // The résumé's text as saved, so a later edit of it can be told apart from a
+  // letter edit that rewrites the same file.
+  if (receipt.reuseStamp) {
+    try {
+      const html = await fs.promises.readFile(path.join(resolvedOutputDir, 'Application.html'), 'utf8');
+      receipt.resumeBaseline = { textSha256: resumeTextSha256(reuseResumeTextFromHtml(html)), at: receipt.importedAt };
+    } catch { /* without it, the file time stands in */ }
+  }
   // A letter joining a résumé's folder replaces the folder's audit, which
   // retires the résumé's own receipt: carry the résumé on this one.
   if (documentScope === 'cover') {
@@ -18262,10 +18269,7 @@ export function registerLocalAiApplicationHandlers() {
   registerResumeReuseHandlers({
     resolveCanvasProject, safeJob, stageLocalApplicationWorkspaceArtifacts, formatOriginalJobListingMarkdown,
     writeLocalAiTerminalReceipt, localJobsRoot, validateReuseJobAuthority, loadReuseCareerText,
-    writeReceipt: async (canvasRoot, receipt) => {
-      await atomicJson(path.join(await ensureLocalAiHandoffReceiptsRoot(canvasRoot), `${receipt.jobId}.json`), receipt);
-      announceResumeLibraryChanged();
-    },
+    resumeNoteTimes: workspaceDirs => resumeNoteTimes({ root: app.getPath('userData'), workspaceDirs }),
   });
   handleSafe('find-saved-application-links', async (_event, args) => findSavedApplicationLinks(args));
   handleSafe('queue-local-application', async (_event, args, signal) => {

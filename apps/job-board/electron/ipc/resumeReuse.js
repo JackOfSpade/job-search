@@ -4,24 +4,11 @@
 // re-finds every quote in the résumé text itself.
 import crypto from 'node:crypto';
 import { JSDOM } from 'jsdom';
-import * as writerGuidance from './applicationWriterGuidance.js';
 
-export const RESUME_REUSE_RULES_VERSION = 1;
 export const MAX_REUSE_CANDIDATES = 3;
 export const MIN_QUOTE_CHARS = 8;
 
 const sha256 = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
-
-// Hashes the rules version plus every résumé string applicationWriterGuidance.js
-// exports (that module has no imports, so it loads cleanly without electron).
-// Cover-letter rules cannot change a résumé, so they are left out. Stamps
-// written before 2026-12-14 hashed them too: `includeCoverRules` matches those.
-export function resumeRulesDigest({ includeCoverRules = false } = {}) {
-  const parts = Object.keys(writerGuidance).sort()
-    .filter(key => typeof writerGuidance[key] === 'string' && (includeCoverRules || !key.startsWith('COVER_LETTER_')))
-    .map(key => `${key}=${writerGuidance[key]}`);
-  return sha256([`version=${RESUME_REUSE_RULES_VERSION}`, ...parts].join('\n'));
-}
 
 // `variantAttrs` are the job's page settings, which eligibility compares.
 // `renderVariantAttrs` are what the saved pages were laid out with (fitting may
@@ -29,20 +16,18 @@ export function resumeRulesDigest({ includeCoverRules = false } = {}) {
 export function resumeReuseStampFor({ careerSnapshotId, variantAttrs, renderVariantAttrs, targetPageCount }) {
   return {
     careerSnapshotId: typeof careerSnapshotId === 'string' ? careerSnapshotId : '',
-    rulesDigest: resumeRulesDigest(),
     variantAttrs: typeof variantAttrs === 'string' ? variantAttrs : '',
     ...(typeof renderVariantAttrs === 'string' ? { renderVariantAttrs } : {}),
     targetPageCount: Number.isFinite(targetPageCount) ? targetPageCount : null,
   };
 }
 
-// A résumé the user marked checked outlives writing-rule changes: its text was
-// approved as it is. Career data and page settings still have to match.
-export function isReuseEligible(stamp, { careerSnapshotId, rulesDigest, legacyRulesDigest, variantAttrs, targetPageCount } = {}, { checked = false } = {}) {
+// The user reads every generated résumé, so a later writing-rule change does not
+// retire one: only its career data and page settings have to match.
+export function isReuseEligible(stamp, { careerSnapshotId, variantAttrs, targetPageCount } = {}) {
   if (!stamp || typeof stamp !== 'object') return false;
   if (typeof careerSnapshotId !== 'string' || !careerSnapshotId) return false;
   return stamp.careerSnapshotId === careerSnapshotId
-    && (checked || stamp.rulesDigest === rulesDigest || (!!legacyRulesDigest && stamp.rulesDigest === legacyRulesDigest))
     && stamp.variantAttrs === variantAttrs
     && stamp.targetPageCount === targetPageCount;
 }
@@ -62,7 +47,7 @@ function wordSet(text) {
 
 const collapse = text => String(text || '').replace(/\s+/g, ' ').trim();
 
-/** What a checked mark binds to: any later change to the text removes it. */
+/** Tells whether a résumé's text changed since it was saved. */
 export const resumeTextSha256 = text => sha256(collapse(text));
 
 /** The résumé a receipt stands for: its own, or the one a later letter joined. */
@@ -71,14 +56,14 @@ export function resumeRecordOf(receipt) {
   if (receipt.documentScope === 'cover') return receipt.keptResume?.reuseStamp ? receipt.keptResume : null;
   if (!receipt.reuseStamp) return null;
   return {
-    jobId: receipt.jobId, reuseStamp: receipt.reuseStamp, checked: receipt.checked || null,
+    jobId: receipt.jobId, reuseStamp: receipt.reuseStamp, baseline: receipt.resumeBaseline || null,
     reusedFrom: receipt.reusedFrom || null, pageCount: receipt.resume?.pageCount ?? null,
   };
 }
 
-// Copies of one résumé form a family (linked by reusedFrom). Once the user marks
-// one checked, the family's other texts are superseded, so a fix made in a copy
-// replaces the original instead of living beside it.
+// Copies of one résumé form a family (linked by reusedFrom). The user has read
+// every member except an untouched copy, so the text read or changed last
+// replaces the others: a fix made in a copy retires the original.
 export function dropSupersededResumes(donors) {
   const parent = new Map();
   const root = id => (parent.has(id) ? root(parent.get(id)) : id);
@@ -86,15 +71,15 @@ export function dropSupersededResumes(donors) {
     const from = donor.reusedFrom?.jobId;
     if (from && root(from) !== root(donor.resumeJobId)) parent.set(root(donor.resumeJobId), root(from));
   }
-  const approved = new Map();
+  const latest = new Map();
   for (const donor of donors) {
-    if (!donor.checked) continue;
+    if (donor.untouchedCopy) continue;
     const family = root(donor.resumeJobId);
-    const at = Date.parse(donor.checkedAt) || 0;
-    if (!approved.has(family) || at >= approved.get(family).at) approved.set(family, { at, text: collapse(donor.resumeText) });
+    const at = donor.editedAt || 0;
+    if (!latest.has(family) || at >= latest.get(family).at) latest.set(family, { at, text: collapse(donor.resumeText) });
   }
   return donors.filter(donor => {
-    const keep = approved.get(root(donor.resumeJobId));
+    const keep = latest.get(root(donor.resumeJobId));
     return !keep || keep.text === collapse(donor.resumeText);
   });
 }
@@ -109,10 +94,9 @@ export function rankReuseCandidates({ postingText, careerText, candidates } = {}
   });
   const newest = c => (Date.parse(c?.importedAt) || 0);
   const edited = c => (Number.isFinite(c?.editedAt) ? c.editedAt : newest(c));
-  // Checked résumés come first, then fit, then the latest edit, then originals
-  // before untouched copies, then the newest save.
-  scored.sort((a, b) => Number(!!b.candidate?.checked) - Number(!!a.candidate?.checked)
-    || b.score - a.score || edited(b.candidate) - edited(a.candidate)
+  // Fit first, then the latest edit, then originals before untouched copies,
+  // then the newest save.
+  scored.sort((a, b) => b.score - a.score || edited(b.candidate) - edited(a.candidate)
     || Number(!!a.candidate?.untouchedCopy) - Number(!!b.candidate?.untouchedCopy)
     || newest(b.candidate) - newest(a.candidate));
   const seen = new Set();
@@ -123,11 +107,7 @@ export function rankReuseCandidates({ postingText, careerText, candidates } = {}
     seen.add(key);
     out.push(candidate);
   }
-  const top = out.slice(0, MAX_REUSE_CANDIDATES);
-  // One place stays open for the best unchecked résumé, in case no checked one fits.
-  const unchecked = out.find(candidate => !candidate.checked);
-  if (unchecked && !top.includes(unchecked)) top[top.length - 1] = unchecked;
-  return top;
+  return out.slice(0, MAX_REUSE_CANDIDATES);
 }
 
 const PROMPT_HEAD = `You decide whether an existing one-page résumé can be sent unchanged for a new job.

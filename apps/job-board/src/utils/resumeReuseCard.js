@@ -39,7 +39,7 @@ export function normalizeCandidate(response) {
   const donorJobId = text(candidate.donorJobId);
   const company = text(candidate.company);
   if (!donorJobId || !company) return null;
-  return { donorJobId, company, title: text(candidate.title), checked: candidate.checked === true };
+  return { donorJobId, company, title: text(candidate.title) };
 }
 
 // What the secondary button shows. Null means: render nothing.
@@ -47,7 +47,7 @@ export function reuseButtonView({ candidate, resumeDisabled, running, busy }) {
   if (!candidate) return null;
   if (!busy && (resumeDisabled || running)) return null;
   return {
-    label: busy ? 'Reusing résumé…' : `Use ${candidate.checked ? 'checked ' : ''}résumé from ${candidate.company}`,
+    label: busy ? 'Reusing résumé…' : `Use résumé from ${candidate.company}`,
     title: `${candidate.title || candidate.company}`,
     disabled: Boolean(busy),
     busy: Boolean(busy),

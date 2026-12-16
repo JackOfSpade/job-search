@@ -18,10 +18,9 @@ function fresh() {
     listingsOverflow: 0,
     excluded: Object.fromEntries(EXCLUDED_KEYS.map(key => [key, 0])),
     actions: {
-      'ai-check': { total: 0, reused: 0, refused: 0, error: 0, checkedDonor: 0, reasons: new Map() },
-      'use-anyway': { total: 0, reused: 0, refused: 0, error: 0, checkedDonor: 0, reasons: new Map() },
+      'ai-check': { total: 0, reused: 0, refused: 0, error: 0, reasons: new Map() },
+      'use-anyway': { total: 0, reused: 0, refused: 0, error: 0, reasons: new Map() },
     },
-    marks: { get: 0, set: 0, checkedTrue: 0, checkedFalse: 0 },
     events: [],
   };
 }
@@ -87,25 +86,16 @@ export function recordReuseLookup({ listingKey, outcome, donorCount, excluded, m
   });
 }
 
-export function recordReuseAction({ kind, outcome, reason, checkedDonor, ms } = {}) {
+export function recordReuseAction({ kind, outcome, reason, ms } = {}) {
   const k = ACTION_KINDS.includes(kind) ? kind : 'ai-check';
   const o = ACTION_OUTCOMES.includes(outcome) ? outcome : 'error';
   const code = reasonCode(reason);
   const bucket = state.actions[k];
   bucket.total += 1;
   bucket[o] += 1;
-  if (checkedDonor === true) bucket.checkedDonor += 1;
   const key = `${o}:${code}`;
   if (bucket.reasons.has(key) || bucket.reasons.size < MAX_REASONS) bucket.reasons.set(key, (bucket.reasons.get(key) || 0) + 1);
-  pushEvent({ type: 'action', kind: k, outcome: o, reason: code, checkedDonor: checkedDonor === true, ms: duration(ms) });
-}
-
-export function recordResumeCheckMark({ op, checked } = {}) {
-  const o = op === 'set' ? 'set' : 'get';
-  state.marks[o] += 1;
-  if (checked === true) state.marks.checkedTrue += 1;
-  else if (checked === false) state.marks.checkedFalse += 1;
-  pushEvent({ type: 'check-mark', op: o, checked: typeof checked === 'boolean' ? checked : null });
+  pushEvent({ type: 'action', kind: k, outcome: o, reason: code, ms: duration(ms) });
 }
 
 export function reuseDiagnosticsSnapshot() {
@@ -114,7 +104,6 @@ export function reuseDiagnosticsSnapshot() {
     reused: bucket.reused,
     refused: bucket.refused,
     error: bucket.error,
-    checkedDonor: bucket.checkedDonor,
     reasons: Object.fromEntries(bucket.reasons),
   });
   return {
@@ -122,7 +111,6 @@ export function reuseDiagnosticsSnapshot() {
     excluded: { ...state.excluded },
     aiChecks: action(state.actions['ai-check']),
     useAnyway: action(state.actions['use-anyway']),
-    checkMarks: { ...state.marks },
     events: state.events.map(event => ({ ...event, excluded: event.excluded ? { ...event.excluded } : undefined, ...(event.pick ? { pick: { ...event.pick } } : {}) })),
   };
 }

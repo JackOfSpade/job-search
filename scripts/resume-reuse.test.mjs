@@ -6,16 +6,17 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildReuseAuditArtifact, buildReuseCheckPrompt, evaluateReuseAnswer, extractResumeMainHtml, isReuseEligible,
-  rankReuseCandidates, resumeReuseStampFor, resumeRulesDigest, reuseResultRaw, reuseSha256,
+  rankReuseCandidates, resumeReuseStampFor, reuseResultRaw, reuseSha256,
   dropSupersededResumes, resumeRecordOf,
 } from '../apps/job-board/electron/ipc/resumeReuse.js';
+import { assignEditTimes } from '../apps/job-board/electron/ipc/resumeReuseHandlers.js';
 import {
   contentHash, localAiHandoffReceiptsRoot, readVerifiedSavedApplicationBundles, resolveCanvasProject,
 } from '../shared/electron/ipc/savedApplicationReceipts.js';
-import { improvementStatus, logBundleEditNotes, logReusedBaseline, logSavedBundle, recurringEditSections, reusedPairsSinceSession } from '../apps/job-board/electron/ipc/applicationEditLog.js';
+import { improvementStatus, logBundleEditNotes, logReusedBaseline, logSavedBundle, recurringEditSections, reusedPairsSinceSession, resumeNoteTimes } from '../apps/job-board/electron/ipc/applicationEditLog.js';
 
 const SNAP = 'a'.repeat(64);
-const base = { careerSnapshotId: SNAP, rulesDigest: resumeRulesDigest(), variantAttrs: 'data-print="dual-pdf"', targetPageCount: 1 };
+const base = { careerSnapshotId: SNAP, variantAttrs: 'data-print="dual-pdf"', targetPageCount: 1 };
 
 test('eligibility requires a stamp and every field equal', () => {
   assert.equal(isReuseEligible({ ...base }, base), true);
@@ -27,7 +28,6 @@ test('eligibility requires a stamp and every field equal', () => {
   }
   assert.equal(isReuseEligible({ ...base, careerSnapshotId: '' }, { ...base, careerSnapshotId: '' }), false);
   assert.deepEqual(resumeReuseStampFor({ careerSnapshotId: SNAP, variantAttrs: base.variantAttrs, targetPageCount: 1 }), base);
-  assert.match(resumeRulesDigest(), /^[a-f0-9]{64}$/);
 });
 
 test('ranking scores posting∩career coverage, drops duplicates, keeps three', () => {
@@ -153,40 +153,38 @@ test('application sync can re-bind a reused copy audit after an edit', () => {
   assert.notEqual(next.savedArtifacts.resumePdfSha256, hex);
 });
 
-test('a checked résumé outlives writing-rule changes, not career data or page changes', () => {
-  const old = { ...base, rulesDigest: 'old' };
-  assert.equal(isReuseEligible(old, base), false);
-  assert.equal(isReuseEligible(old, base, { checked: true }), true);
-  assert.equal(isReuseEligible({ ...old, careerSnapshotId: 'b'.repeat(64) }, base, { checked: true }), false);
-  assert.equal(isReuseEligible({ ...old, targetPageCount: 2 }, base, { checked: true }), false);
-  const legacy = resumeRulesDigest({ includeCoverRules: true });
-  assert.notEqual(legacy, base.rulesDigest);
-  assert.equal(isReuseEligible({ ...base, rulesDigest: legacy }, { ...base, legacyRulesDigest: legacy }), true);
+test('a writing-rule change does not retire a saved résumé', () => {
+  assert.equal(isReuseEligible({ ...base, rulesDigest: 'old' }, base), true);
 });
 
-test('checked résumés rank and win first, leaving a place for the best unchecked one', () => {
-  const candidates = [
-    { donorJobId: 'c1', resumeText: 'Go one', checked: true },
-    { donorJobId: 'c2', resumeText: 'Go two', checked: true },
-    { donorJobId: 'c3', resumeText: 'Go three', checked: true },
-    { donorJobId: 'fit', resumeText: 'Python Kubernetes' },
-  ];
-  const ranked = rankReuseCandidates({ postingText: 'Python Kubernetes Go', careerText: 'Python Kubernetes Go', candidates });
-  assert.equal(ranked.length, 3);
-  assert.equal(ranked[0].checked, true);
-  assert.ok(ranked.some(c => c.donorJobId === 'fit'));
-  const both = JSON.stringify({ requirements: [{ id: 'r1', text: 'APIs', level: 'required', shown: { A: 'Built REST APIs', B: 'Built REST APIs' } }] });
-  assert.equal(evaluateReuseAnswer({ raw: both, resumeTexts: [texts[0], texts[0]], checked: [false, true] }).pickId, 'B');
-});
-
-test('marking a fixed copy checked retires the older texts of its family only', () => {
-  const donor = (id, resumeText, from, checkedAt = null) => ({
-    resumeJobId: id, resumeText, reusedFrom: from ? { jobId: from } : null, checked: !!checkedAt, checkedAt,
+test('a fixed copy retires the older texts of its family; an untouched copy retires nothing', () => {
+  const donor = (id, resumeText, from, editedAt, untouchedCopy = false) => ({
+    resumeJobId: id, resumeText, reusedFrom: from ? { jobId: from } : null, editedAt, untouchedCopy,
   });
-  const family = [donor('a', 'typo', null, '2026-01-01'), donor('b', 'fixed', 'a', '2026-02-01'), donor('c', 'typo', 'b'), donor('x', 'other', null)];
+  const family = [donor('a', 'typo', null, 1), donor('b', 'fixed', 'a', 2), donor('c', 'typo', 'b', 3, true), donor('x', 'other', null, 1)];
   assert.deepEqual(dropSupersededResumes(family).map(d => d.resumeJobId), ['b', 'x']);
-  const unchecked = [donor('a', 'typo'), donor('b', 'fixed', 'a')];
-  assert.equal(dropSupersededResumes(unchecked).length, 2);
+});
+
+test('saved text decides whether a résumé changed, and notes count on a copy only', () => {
+  const at = '2025-01-01T00:00:00Z';
+  const saved = Date.parse(at);
+  const donor = (id, from, extra) => ({
+    donorJobId: id, resumeJobId: id, reusedFrom: from ? { jobId: from } : null, importedAt: at,
+    baseline: { textSha256: 'same', at }, textSha256: 'same', mtimeMs: saved, resumeText: 'a', ...extra,
+  });
+  const [original, letterEdit, edited, noted, staleNote] = assignEditTimes([
+    donor('o', null, { notedAt: saved + 9000 }),
+    donor('letter', 'o', { mtimeMs: saved + 5000 }),
+    donor('edited', 'o', { mtimeMs: saved + 6000, textSha256: 'new' }),
+    donor('noted', 'o', { notedAt: saved + 7000 }),
+    donor('stale', 'o', { notedAt: saved - 7000 }),
+  ]);
+  assert.equal(original.editedAt, saved);
+  assert.equal(letterEdit.untouchedCopy, true);
+  assert.equal(edited.editedAt, saved + 6000);
+  assert.equal(noted.untouchedCopy, false);
+  assert.equal(noted.editedAt, saved + 7000);
+  assert.equal(staleNote.untouchedCopy, true);
 });
 
 test('a cover receipt stands for the résumé it joined', () => {
@@ -253,8 +251,6 @@ test('a reused pair carries its donor and never counts toward due, recurrence or
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-import { assignEditTimes } from '../apps/job-board/electron/ipc/resumeReuseHandlers.js';
-
 const MIN = 60_000;
 const chainDonors = () => {
   const text = 'Python Kubernetes Terraform';
@@ -302,11 +298,24 @@ test('reuse cycles do not loop', () => {
   assert.ok(donors.every(d => Number.isFinite(d.editedAt)));
 });
 
-test('checked still ranks first and fit still beats edit time', () => {
+test('fit beats edit time', () => {
   const t = iso => Date.parse(iso);
   const fit = { donorJobId: 'fit', resumeText: 'Python Kubernetes', importedAt: '2025-01-01T00:00:00Z', editedAt: t('2025-01-01T00:00:00Z') };
   const recentEdit = { donorJobId: 'recent', resumeText: 'Python only', importedAt: '2025-01-01T00:00:00Z', editedAt: t('2025-06-01T00:00:00Z') + MIN };
-  const checked = { donorJobId: 'checked', resumeText: 'Go', checked: true, importedAt: '2024-01-01T00:00:00Z', editedAt: t('2024-01-01T00:00:00Z') };
   assert.deepEqual(rankIds([recentEdit, fit]), ['fit', 'recent']);
-  assert.deepEqual(rankIds([recentEdit, fit, checked])[0], 'checked');
+});
+
+test('résumé edit notes are timed per folder; cover notes do not count', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'reuse-notes-')));
+  try {
+    const dirs = ['resume', 'cover', 'none'].map(name => path.join(root, name));
+    const html = '<html><body><div data-ic-document-panel="resume"><main class="page"><p>Built APIs</p></main></div></body></html>';
+    for (const workspaceDir of dirs) await logReusedBaseline({ root, workspaceDir, html, posting: 'p', appVersion: '1' });
+    await logBundleEditNotes({ root, workspaceDir: dirs[0], editNotes: 'Led with Python.', document: 'resume' });
+    await logBundleEditNotes({ root, workspaceDir: dirs[1], editNotes: 'Shorter letter.', document: 'cover' });
+    const [resume, cover, none] = await resumeNoteTimes({ root, workspaceDirs: dirs });
+    assert.ok(resume > 0);
+    assert.equal(cover, 0);
+    assert.equal(none, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

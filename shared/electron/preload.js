@@ -151,8 +151,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // filesystem coding-agent jobs remain supported for existing job folders.
   queueLocalApplication: (args) => ipcRenderer.invoke('queue-local-application', args),
   findReusableResume: (args) => ipcRenderer.invoke('find-reusable-resume', args),
-  getResumeCheck: (args) => ipcRenderer.invoke('get-resume-check', args),
-  setResumeChecked: (args) => ipcRenderer.invoke('set-resume-checked', args),
   reuseSavedResume: (args) => ipcRenderer.invoke('reuse-saved-resume', args),
   onResumeLibraryChanged: createListener('resume-library-changed'),
   prepareOfficialPostingForGeneration: (args) => ipcRenderer.invoke('prepare-official-posting-for-generation', args),

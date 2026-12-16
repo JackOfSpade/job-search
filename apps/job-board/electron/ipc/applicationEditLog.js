@@ -604,6 +604,22 @@ export async function bundleEditNotes({ root, workspaceDir }) {
   });
 }
 
+/** When each folder's current application last got résumé edit notes (ms, or 0). */
+export async function resumeNoteTimes({ root, workspaceDirs }) {
+  return serialize(async () => {
+    const state = await read(root);
+    return workspaceDirs.map(dir => {
+      const workspaceId = idFor(dir);
+      const entry = (state.pairs || []).findLast(item => item.workspaceId === workspaceId && !item.supersededAt)
+        ?? (state.unmatchedSaves || []).findLast(item => item.workspaceId === workspaceId);
+      const own = entry?.editNotesByDocument?.resume;
+      const [text, at] = typeof own === 'string'
+        ? [own, entry.editNotesByDocumentAt?.resume] : [entry?.editNotes, entry?.editNotesAt];
+      return text ? Date.parse(at) || 0 : 0;
+    });
+  });
+}
+
 /** The workspace's unmatched-save entry, updated in place and moved to the end. */
 function keepUnmatched(state, workspaceDir, fields) {
   const workspaceId = idFor(workspaceDir);
