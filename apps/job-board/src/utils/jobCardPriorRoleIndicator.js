@@ -42,7 +42,7 @@ function differentCity(listing, earlier) {
   return here.length > 0 && there.length > 0 && !there.some(city => here.includes(city));
 }
 
-export function priorRoleIndicator(data) {
+export function priorRoleIndicator(data, careerSnapshotId = '') {
   if (!data || typeof data !== 'object') return null;
   if (data.localApplication?.status === 'saved') return null;
   const prior = validPriorPointer(data);
@@ -54,11 +54,15 @@ export function priorRoleIndicator(data) {
 
   const badge = differentCity(data.location, prior.location) ? `Applied before in ${prior.location}` : 'Applied before';
 
+  const docs = priorRoleDocuments(data, careerSnapshotId);
+
   return {
     badge,
     label: 'Applied to this role before',
     detail,
-    title: `This is a different listing for the same company and title you already applied to. The earlier bundle's résumé and cover letter can be reused. Folder: ${prior.savedDir}`,
+    title: `This is a different listing for the same company and title you already applied to. ${docs.resume || docs.cover
+      ? "The earlier bundle's résumé and cover letter can be reused."
+      : 'Your career data changed since that application, so new documents can be generated.'} Folder: ${prior.savedDir}`,
   };
 }
 
@@ -74,15 +78,18 @@ function validPriorPointer(data) {
 // Documents held by the earlier bundle of a reposted role. Unlike
 // priorRoleIndicator this does not step aside for an owned saved bundle: the
 // earlier bundle's documents still count as existing. A bundle with no record
-// of its contents holds both.
-export function priorRoleDocuments(data) {
+// of its contents holds both. A document counts only when it was written from
+// `careerSnapshotId`, the card's current career data; while that is unknown
+// ('' or 'pending'), every held document counts.
+export function priorRoleDocuments(data, careerSnapshotId = '') {
   const prior = validPriorPointer(data);
   if (!prior) return { resume: false, cover: false };
   const docs = prior.savedDocuments;
-  if (docs && typeof docs === 'object' && typeof docs.resume === 'boolean' && typeof docs.cover === 'boolean') {
-    return { resume: docs.resume, cover: docs.cover };
-  }
-  return { resume: true, cover: true };
+  const held = docs && typeof docs === 'object' && typeof docs.resume === 'boolean' && typeof docs.cover === 'boolean'
+    ? docs : { resume: true, cover: true };
+  const known = careerSnapshotId && careerSnapshotId !== 'pending';
+  const current = kind => held[kind] && (!known || prior.careerSnapshotIds?.[kind] === careerSnapshotId);
+  return { resume: current('resume'), cover: current('cover') };
 }
 
 // Patches that clear every job card referencing a deleted bundle.

@@ -676,7 +676,8 @@ export function useLocalAiFallbackManager({ navigation, getCurrentFile, addToast
         ctxRef.current.navigation?.updateNodeDataGlobally?.(match.nodeId, node => {
           if (!listingUnchanged(node, original)) return null;
           const stored = node.data?.priorRoleApplication;
-          if (stored && stored.id === prior.id && stored.appliedAt === prior.appliedAt) return null;
+          if (stored && stored.id === prior.id && stored.appliedAt === prior.appliedAt
+            && JSON.stringify(stored.careerSnapshotIds) === JSON.stringify(prior.careerSnapshotIds)) return null;
           roleUpdated++;
           return { priorRoleApplication: prior };
         });

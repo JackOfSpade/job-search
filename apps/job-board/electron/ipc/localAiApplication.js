@@ -1,4 +1,4 @@
-import { applicationListingKeys, selectPriorRoleApplication, selectSavedApplicationBundle } from '../../../../shared/src/utils/applicationBundleIdentity.js';
+import { applicationListingKeys, receiptCareerSnapshotIds, selectPriorRoleApplication, selectSavedApplicationBundle } from '../../../../shared/src/utils/applicationBundleIdentity.js';
 import { applicationWorkflowProgress } from './applicationWorkflowProgress.js';
 import { applicationUnitDiagnostics, bootstrapApplicationUnitState, advanceApplicationUnitState, locateGateFindings } from './applicationGateFindings.js';
 import { applicationUnitRegistry, structuredDocumentDigest, unitDigest, mergeUnitPatches, diffUnits } from './applicationUnitPatches.js';
@@ -10413,7 +10413,7 @@ import { registerResumeReuseHandlers } from './resumeReuseHandlers.js';
 export async function writeLocalAiTerminalReceipt({
   canvasRoot, canvasFilePath, jobId, resultRaw, resumeFit, coverLetterFit, targetPageCount, outputDir,
   pasteRejectionTrace = [], selectedModelEffort = null, job = null, documentScope = null,
-  reuseStamp = null, reusedFrom = null,
+  reuseStamp = null, reusedFrom = null, careerSnapshotId = null,
 }) {
   const receiptsRoot = await ensureLocalAiHandoffReceiptsRoot(canvasRoot);
   // The private job folder is deleted right after this receipt is written, so
@@ -10456,6 +10456,8 @@ export async function writeLocalAiTerminalReceipt({
     // Only a résumé-bearing receipt carries a reuse stamp; cover-only never does.
     ...(documentScope !== 'cover' && reuseStamp ? { reuseStamp } : {}),
     ...(documentScope !== 'cover' && reusedFrom ? { reusedFrom } : {}),
+    // What a letter was written from; a résumé's is in its stamp.
+    ...(documentScope !== 'resume' && careerSnapshotId ? { careerSnapshotId } : {}),
     // This is a durable diagnostic projection, deliberately separate from
     // generated output and limited to the metadata-only row whitelist.
     pasteRejectionTrace: {
@@ -10478,9 +10480,28 @@ export async function writeLocalAiTerminalReceipt({
     const keptResume = await resumeAlreadyInFolder(receiptsRoot, canvasFilePath, resolvedOutputDir);
     if (keptResume) receipt.keptResume = keptResume;
   }
+  // A résumé joining a letter's folder likewise carries the letter's record.
+  if (documentScope === 'resume') {
+    const keptCover = await coverCareerAlreadyInFolder(receiptsRoot, canvasFilePath, resolvedOutputDir);
+    if (keptCover) receipt.keptCoverCareerSnapshotId = keptCover;
+  }
   await atomicJson(path.join(receiptsRoot, `${jobId}.json`), receipt);
   if (resumeRecordOf(receipt)) announceResumeLibraryChanged();
   return receipt;
+}
+
+async function coverCareerAlreadyInFolder(receiptsRoot, canvasFilePath, outputDir) {
+  let latest = null;
+  for (const name of await fs.promises.readdir(receiptsRoot).catch(() => [])) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const prior = JSON.parse(await fs.promises.readFile(path.join(receiptsRoot, name), 'utf8'));
+      if (prior.outputDir !== outputDir || path.resolve(String(prior.canvasFilePath)) !== path.resolve(canvasFilePath)) continue;
+      const id = receiptCareerSnapshotIds(prior).cover;
+      if (id && (!latest || String(prior.importedAt) > latest.at)) latest = { id, at: String(prior.importedAt) };
+    } catch { /* an unreadable receipt holds no letter */ }
+  }
+  return latest?.id || null;
 }
 
 async function resumeAlreadyInFolder(receiptsRoot, canvasFilePath, outputDir) {
@@ -18099,6 +18120,7 @@ async function importLocalApplicationJobAttempt({ jobId, canvasFilePath, senderI
         outputDir: savedOutputDir,
         job: input.job,
         documentScope,
+        careerSnapshotId: input.careerAuthority?.snapshotId || input.careerSnapshotId || null,
         reuseStamp: documentScope === 'cover' ? null : resumeReuseStampFor({
           careerSnapshotId: input.careerAuthority?.snapshotId || input.careerSnapshotId || null,
           variantAttrs: applicationVariantAttrsForJob(input.job), renderVariantAttrs: resumeFit.variantAttrs, targetPageCount,

@@ -603,7 +603,13 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   }), [data.localApplication, data.priorSavedApplication, data.queuedApplicationDocument]);
   // A reposted role's earlier bundle counts as an existing document: its
   // generate button behaves exactly as after this card's own generation.
-  const priorRoleDocs = priorRoleDocuments(data);
+  const liveSalaryCareerKey = useStore(useCallback(store => {
+    const board = store.nodeLookup.get(data.hubId);
+    if (board?.type !== 'jobboard') return undefined;
+    return salaryCareerKeyForBoard(board, store.nodes, store.edges);
+  }, [data.hubId]));
+  const currentCareerId = liveSalaryCareerKey === undefined ? data.careerSnapshotId : liveSalaryCareerKey;
+  const priorRoleDocs = priorRoleDocuments(data, currentCareerId);
   const documentButtonState = kind => {
     const own = applicationDocumentButtonState(kind, { data: documentData, runningDocument });
     const canvas = applicationDocumentButtonState(kind, { data: canvasDocumentData, runningDocument });
@@ -619,7 +625,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const savedPointer = savedApplicationPointer(documentData);
   const bundleIndicator = applicationBundleIndicator(savedPointer || localApplication);
   const bundleTone = bundleIndicator ? APPLICATION_BUNDLE_TONES[bundleIndicator.tone] : null;
-  const priorRole = bundleIndicator ? null : priorRoleIndicator(data);
+  const priorRole = bundleIndicator ? null : priorRoleIndicator(data, currentCareerId);
   const listingGenerationPaused = !everyDocumentExists && !hasApplicationRun && !localLookupPending
     && Boolean(data.listingGenerationNotice?.message || data.listingHold === true);
   const listingOverrideAvailable = listingGenerationPaused && !['official-lookup', 'official-closed'].includes(data.listingGenerationNotice?.basis);
@@ -637,11 +643,6 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   );
   const compensationDisplay = useMemo(() => jobCompensationDisplay(data, compensationAssessment), [data, compensationAssessment]);
   const personalRecommendation = compensationAssessment.personalRecommendation;
-  const liveSalaryCareerKey = useStore(useCallback(store => {
-    const board = store.nodeLookup.get(data.hubId);
-    if (board?.type !== 'jobboard') return undefined;
-    return salaryCareerKeyForBoard(board, store.nodes, store.edges);
-  }, [data.hubId]));
   const personalRecommendationCurrent = isCompensationRecommendationCurrent(personalRecommendation,
     liveSalaryCareerKey === undefined ? (data.compensationCareerSnapshotId ?? data.careerSnapshotId) : liveSalaryCareerKey);
   const personalRecommendationAvailable = Boolean(personalRecommendation

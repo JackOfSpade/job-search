@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { receiptCareerSnapshotIds } from '../../shared/src/utils/applicationBundleIdentity.js';
 import { priorRoleIndicator, PRIOR_ROLE_TONE, priorRoleDocuments, bundleDeletionPatches } from '../../apps/job-board/src/utils/jobCardPriorRoleIndicator.js';
 
 const prior = {
@@ -13,6 +14,29 @@ const prior = {
 };
 
 export default [
+  {
+    name: 'an earlier document counts only when written from the current career data',
+    run() {
+      const data = { priorRoleApplication: { ...prior, careerSnapshotIds: { resume: 'now', cover: 'old' } } };
+      assert.deepStrictEqual(priorRoleDocuments(data, 'now'), { resume: true, cover: false });
+      assert.deepStrictEqual(priorRoleDocuments(data, 'newer'), { resume: false, cover: false });
+      for (const unknown of ['', 'pending', undefined]) {
+        assert.deepStrictEqual(priorRoleDocuments(data, unknown), { resume: true, cover: true });
+      }
+      assert.deepStrictEqual(priorRoleDocuments({ priorRoleApplication: prior }, 'now'), { resume: false, cover: false });
+      assert.strictEqual(priorRoleIndicator(data, 'newer').label, 'Applied to this role before');
+    },
+  },
+  {
+    name: 'receiptCareerSnapshotIds reads each document from its own record',
+    run() {
+      const stamp = { careerSnapshotId: 'r' };
+      assert.deepStrictEqual(receiptCareerSnapshotIds({ reuseStamp: stamp }), { resume: 'r', cover: 'r' });
+      assert.deepStrictEqual(receiptCareerSnapshotIds({ documentScope: 'resume', reuseStamp: stamp, keptCoverCareerSnapshotId: 'c' }), { resume: 'r', cover: 'c' });
+      assert.deepStrictEqual(receiptCareerSnapshotIds({ documentScope: 'cover', careerSnapshotId: 'c', keptResume: { reuseStamp: stamp } }), { resume: 'r', cover: 'c' });
+      assert.deepStrictEqual(receiptCareerSnapshotIds({ documentScope: 'cover' }), { resume: '', cover: '' });
+    },
+  },
   {
     name: 'priorRoleDocuments returns the pointer savedDocuments as a copy',
     run() {

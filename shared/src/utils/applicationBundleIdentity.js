@@ -170,6 +170,17 @@ export function applicationRoleKey({ company, title } = {}) {
   return c && t ? `${c}|${t}` : '';
 }
 
+// The career data each saved document was written from; '' when the receipt
+// does not record it.
+export function receiptCareerSnapshotIds(receipt) {
+  const scope = receipt?.documentScope;
+  const resumeStamp = scope === 'cover' ? receipt?.keptResume?.reuseStamp : receipt?.reuseStamp;
+  const resume = resumeStamp?.careerSnapshotId || '';
+  const cover = scope === 'resume' ? receipt?.keptCoverCareerSnapshotId
+    : receipt?.careerSnapshotId || (scope === 'cover' ? '' : resume);
+  return { resume, cover: cover || '' };
+}
+
 // A repost of an applied role at a different URL: informational only, never
 // the same application. Any listing-key overlap belongs to the exact-link path.
 export function selectPriorRoleApplication(job, bundles) {
@@ -191,6 +202,7 @@ export function selectPriorRoleApplication(job, bundles) {
     title: bundle.role.title,
     location: bundle.role.location,
     listingUrl: bundle.listingUrl || '',
+    careerSnapshotIds: receiptCareerSnapshotIds(app.receipt),
     ...(app.savedDocuments ? { savedDocuments: app.savedDocuments } : {}),
   };
 }
