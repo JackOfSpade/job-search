@@ -46,7 +46,24 @@ function pushEvent(event) {
   while (state.events.length > MAX_EVENTS) state.events.shift();
 }
 
-export function recordReuseLookup({ listingKey, outcome, donorCount, excluded, ms } = {}) {
+const isoTime = value => {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
+
+// Whitelist of what explains the pick: two times, a flag and a count.
+function pickSummary(pick) {
+  if (!pick || typeof pick !== 'object') return null;
+  return {
+    savedAt: isoTime(pick.savedAt),
+    editedAt: isoTime(pick.editedAt),
+    untouchedCopy: pick.untouchedCopy === true,
+    sameTextCount: count(pick.sameTextCount),
+  };
+}
+
+export function recordReuseLookup({ listingKey, outcome, donorCount, excluded, ms, pick } = {}) {
   const kind = LOOKUP_OUTCOMES.includes(outcome) ? outcome : 'error';
   const key = hashKey(listingKey);
   state.lookups.total += 1;
@@ -63,7 +80,11 @@ export function recordReuseLookup({ listingKey, outcome, donorCount, excluded, m
     state.excluded[name] += n;
     if (n) ex[name] = n;
   }
-  pushEvent({ type: 'lookup', listing: key, outcome: kind, donorCount: count(donorCount), excluded: ex, ms: duration(ms) });
+  const picked = kind === 'candidate' ? pickSummary(pick) : null;
+  pushEvent({
+    type: 'lookup', listing: key, outcome: kind, donorCount: count(donorCount), excluded: ex, ms: duration(ms),
+    ...(picked ? { pick: picked } : {}),
+  });
 }
 
 export function recordReuseAction({ kind, outcome, reason, checkedDonor, ms } = {}) {
@@ -102,7 +123,7 @@ export function reuseDiagnosticsSnapshot() {
     aiChecks: action(state.actions['ai-check']),
     useAnyway: action(state.actions['use-anyway']),
     checkMarks: { ...state.marks },
-    events: state.events.map(event => ({ ...event, excluded: event.excluded ? { ...event.excluded } : undefined })),
+    events: state.events.map(event => ({ ...event, excluded: event.excluded ? { ...event.excluded } : undefined, ...(event.pick ? { pick: { ...event.pick } } : {}) })),
   };
 }
 

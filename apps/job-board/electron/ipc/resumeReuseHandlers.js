@@ -70,9 +70,40 @@ async function donorDocument(dir) {
   const cached = donorTextCache.get(file);
   if (cached?.key === key) return cached;
   const html = await readOwnedFile(dir, file, { maxBytes: MAX_SAVED_APPLICATION_HTML_BYTES });
-  const entry = { key, resumeText: reuseResumeTextFromHtml(html), main: extractResumeMainHtml(html) };
+  const entry = { key, mtimeMs: stat.mtimeMs, resumeText: reuseResumeTextFromHtml(html), main: extractResumeMainHtml(html) };
   donorTextCache.set(file, entry);
   return entry;
+}
+
+const EDIT_SLACK_MS = 2000;
+
+// Gives each saved résumé the time its text last changed (`editedAt`) and
+// whether it is an untouched copy. An untouched copy inherits its source's time.
+export function assignEditTimes(saved) {
+  const byId = new Map();
+  for (const donor of saved) {
+    if (donor.resumeJobId) byId.set(donor.resumeJobId, donor);
+    if (donor.donorJobId) byId.set(donor.donorJobId, donor);
+  }
+  const savedAt = donor => Date.parse(donor.importedAt) || 0;
+  const editedOwn = donor => Number.isFinite(donor.mtimeMs) && savedAt(donor) > 0 && donor.mtimeMs > savedAt(donor) + EDIT_SLACK_MS;
+  const sourceOf = donor => {
+    const from = donor.reusedFrom?.jobId;
+    const source = from ? byId.get(from) : null;
+    return source && source !== donor ? source : null;
+  };
+  const timeOf = (donor, seen) => {
+    if (editedOwn(donor)) return donor.mtimeMs;
+    const source = sourceOf(donor);
+    if (!source || seen.has(source)) return savedAt(donor);
+    seen.add(source);
+    return timeOf(source, seen);
+  };
+  for (const donor of saved) {
+    donor.editedAt = timeOf(donor, new Set([donor]));
+    donor.untouchedCopy = !editedOwn(donor) && !!donor.reusedFrom?.jobId;
+  }
+  return saved;
 }
 
 async function eligibleDonors(canvas, job, careerSnapshotId, { donorJobId = null, excluded = {} } = {}) {
@@ -90,17 +121,18 @@ async function eligibleDonors(canvas, job, careerSnapshotId, { donorJobId = null
     const record = resumeRecordOf(receipt);
     try {
       const dir = await resolveTrustedSavedApplicationOutputDirectory(canvas, receipt);
-      const { resumeText, main } = await donorDocument(dir);
+      const { resumeText, main, mtimeMs } = await donorDocument(dir);
       if (!resumeText || !main) continue;
       const checked = record.checked?.textSha256 === resumeTextSha256(resumeText);
       saved.push({
         donorJobId: bundle.localApplication.id, resumeJobId: record.jobId, reusedFrom: record.reusedFrom,
         company: bundle.role.company, title: bundle.role.title, listingKeys: bundle.listingKeys || [],
-        importedAt: bundle.importedAt, resumeText, main, dir, record,
+        importedAt: bundle.importedAt, resumeText, main, dir, record, mtimeMs,
         checked, checkedAt: checked ? record.checked.at : null,
       });
     } catch { bump('unreadable'); /* a donor whose folder cannot be read is skipped */ }
   }
+  assignEditTimes(saved);
   const donors = [];
   const kept = dropSupersededResumes(saved);
   excluded.superseded = (excluded.superseded || 0) + (saved.length - kept.length);
@@ -128,16 +160,20 @@ export function createResumeReuseHandlers(deps) {
     const excluded = {};
     let outcome = 'error';
     let donorCount = 0;
+    const pick = {};
     try {
-      const result = await lookupReusableResume(args, excluded, count => { donorCount = count; });
+      const result = await lookupReusableResume(args, excluded, count => { donorCount = count; }, pick);
       outcome = result.candidate ? 'candidate' : 'none';
       return result;
     } finally {
-      recordReuseLookup({ listingKey: applicationListingKeys(args.job || {})[0], outcome, donorCount, excluded, ms: Date.now() - startedAt });
+      recordReuseLookup({
+        listingKey: applicationListingKeys(args.job || {})[0], outcome, donorCount, excluded, ms: Date.now() - startedAt,
+        pick: outcome === 'candidate' ? pick : null,
+      });
     }
   }
 
-  async function lookupReusableResume({ canvasFilePath, job, careerSnapshotId } = {}, excluded, setDonorCount) {
+  async function lookupReusableResume({ canvasFilePath, job, careerSnapshotId } = {}, excluded, setDonorCount, pick = {}) {
     const canvas = await deps.resolveCanvasProject(canvasFilePath);
     if (typeof careerSnapshotId !== 'string' || !careerSnapshotId) return { candidate: null };
     const donors = await eligibleDonors(canvas, job, careerSnapshotId, { excluded });
@@ -151,6 +187,15 @@ export function createResumeReuseHandlers(deps) {
     }
     const careerText = await careerTextCache.get(careerSnapshotId);
     const [best] = rankReuseCandidates({ postingText: deps.formatOriginalJobListingMarkdown(job), careerText, candidates: donors });
+    if (best) {
+      const text = best.resumeText.replace(/\s+/g, ' ').trim();
+      Object.assign(pick, {
+        savedAt: Date.parse(best.importedAt) || null,
+        editedAt: best.editedAt,
+        untouchedCopy: !!best.untouchedCopy,
+        sameTextCount: donors.filter(d => d.resumeText.replace(/\s+/g, ' ').trim() === text).length,
+      });
+    }
     return { candidate: donorInfo(best) };
   }
 

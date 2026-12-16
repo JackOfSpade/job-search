@@ -239,8 +239,8 @@ export function parseGuaranteedCashOffer(job = {}, comparisonLocation = null) {
   // A work-schedule phrase ("40 hours/week") names hours, not the pay period.
   // Detect the pay cadence on text without it, so "$60,000 per year; 40
   // hours/week" stays annual instead of matching the weekly pattern.
-  const periodText = value => stripScheduleText(value).replace(PAYROLL_PHRASE_RE, ' ');
   const payrollPhrase = new RegExp(PAYROLL_PHRASE_RE.source, 'i').test(stripScheduleText(cashText));
+  const periodText = value => stripScheduleText(value).replace(PAYROLL_PHRASE_RE, ' ');
   let cadenceText = periodText(cashText);
   let annualAttached = ANNUAL_ATTACHED_RE.test(cadenceText);
   // An annual figure beside a shorter-period one is the same pay restated only when it is at least ten times
@@ -278,9 +278,9 @@ export function parseGuaranteedCashOffer(job = {}, comparisonLocation = null) {
   const symbolAmounts = [...cashText.matchAll(MONEY_RE)].map(m => amount(m[1], m[2])).filter(Boolean);
   const numbers = rangeAmounts.length ? rangeAmounts : symbolAmounts.length ? symbolAmounts : bareSalaryAmounts(cashText, cadence);
   if (!numbers.length) return { usable: false, reasonCode: 'unparseable_cash_salary' };
-  // A payroll phrase beside a figure with no stated period: a salary-sized figure ($20,000 or more) can only be
-  // annual; a smaller one leaves the period unknown, so never guess it.
-  if (payrollPhrase && cadence === 'annual' && !annualAttached && !numbers.every(value => value >= 20_000)) {
+  // With no stated pay period, a figure under $20,000 is unclear only with payroll wording or a range
+  // ("$7,800 - $10,000" is a monthly figure); a lone small figure like "$3,000 relocation" still parses.
+  if (cadence === 'annual' && !annualAttached && (payrollPhrase || numbers.length > 1) && !numbers.every(value => value >= 20_000)) {
     return { usable: false, reasonCode: 'pay_period_unclear' };
   }
   // "From", "minimum", and "starting" state only a floor, not the maximum

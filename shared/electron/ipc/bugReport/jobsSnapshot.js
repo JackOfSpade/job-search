@@ -6600,9 +6600,12 @@ function boardWorkTelemetryLines(records, ownership = {}) {
       const extra = intake.running || intake.stopped || intake.error ? '' : boardIntakeExtraTerms(intake).map(term => ` · ${term}`).join('');
       // A step with no backlog answer of its own (running, stopped, failed) prints the last finished step's, with its age.
       const backlog = boardIntakeBacklogTerm(intake);
+      const keptN = nonnegativeCount(intake.answersKept);
+      const reusedN = nonnegativeCount(intake.answersReused);
+      const answersTerm = keptN == null && reusedN == null ? '' : ` · AI answers kept for resume ${keptN ?? 0}, reused ${reusedN ?? 0}`;
       lines.push(intake.running
-        ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''} · ${backlog}. ${held}.`
-        : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.stopped ? `stopped before it finished (${intake.stopCause || 'cancelled'}); not a failure` : intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results}${extra} · took ${count(intake.durationMs)} ms`} · ${backlog}. ${held}.`);
+        ? `  - Listing intake: a step has been running since ${at(intake.startedAt)}${intake.reevaluation ? ' (judging held listings again)' : ''} · ${backlog}${answersTerm}. ${held}.`
+        : `  - Listing intake${ago(intake.ts)}${intake.reevaluation ? ' (judging held listings again)' : ''}: ${intake.stopped ? `stopped before it finished (${intake.stopCause || 'cancelled'}); not a failure` : intake.error ? `failed (${intake.errorCode || 'OTHER'})` : `${results}${extra} · took ${count(intake.durationMs)} ms`} · ${backlog}${answersTerm}. ${held}.`);
       // Older records have no capacity: nothing is printed for them.
       const capacityLine = boardCapacityReportLine(intake.capacity);
       if (capacityLine) lines.push(capacityLine);

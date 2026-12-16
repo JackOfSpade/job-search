@@ -7,6 +7,7 @@
  * a long scrape is still running and an interrupted step redoes little. Nothing here starts, pauses or steers a search.
  */
 import fs from 'node:fs';
+import { answerKey, answerKeyOfText, boardAnswerMemo, removeBoardAnswerMemo } from './boardIntakeAnswerMemo.js';
 import path from 'node:path';
 import { filterAppliedListings } from '../../../../../shared/src/utils/applicationBundleIdentity.js';
 import { createBoardDeletedMatcher } from '../../../../../shared/src/utils/jobListingIdentity.js';
@@ -707,8 +708,18 @@ export function registerBoardIntakeHandlers(ctx) {
   };
 
   // Each intake step marks where it is, so an app-process stall in the bug report (PERF) names the stretch it fell in.
+  // A paid AI call's response is kept as soon as it returns, so a stop before the stage's later calls does not lose it.
+  const keepEachCall = (memo, stage, careerSnapshotId, task, call) => async (prompt, options, ...rest) => {
+    if (options?.task !== task) return call(prompt, options, ...rest);
+    const key = answerKeyOfText(stage, careerSnapshotId, prompt, options?.cachedPrefix);
+    const hit = memo.get(key);
+    if (hit) return hit.value;
+    const response = await call(prompt, options, ...rest);
+    memo.set(key, response, { call: true });
+    return response;
+  };
   const intakeDeps = args => markedSteps(unmarkedIntakeDeps(args));
-  const unmarkedIntakeDeps = ({ canvasFilePath, storePath, nodeId, signal }) => ({
+  const unmarkedIntakeDeps = ({ canvasFilePath, storePath, nodeId, signal, memo }) => ({
     readStream: (streamId, position, options) => readJobListingStream(jobListingStreamRoot(), streamId, position, options),
     readLatestStatus: streamId => readLatestJobListingStreamStatus(jobListingStreamRoot(), streamId),
     ...boardSeenLoaders({ canvasFilePath, nodeId }),
@@ -718,10 +729,31 @@ export function registerBoardIntakeHandlers(ctx) {
     hasDescription: hasResolvedJobDescription,
     filterLanguage: async jobs => (await filterNonEnglishJobsInSlices(jobs)).jobs,
     // Judged by the preferences of the search run that found the listing.
+    // Answers already paid for (a step stopped by Pause & save) are served from the memo; only the rest is asked.
     screen: async ({ jobs, careerSnapshotId }) => {
-      const scores = await screenJobsOnCareerRecord({ jobs, careerSnapshotId, nodeId, signal, callScore: runScoreBatch,
+      const keyOf = job => answerKey({ stage: 'screen', careerSnapshotId, job, identity: sourceJobKey(job) });
+      const out = new Array(jobs.length).fill(null);
+      const misses = [];
+      jobs.forEach((job, at) => {
+        const hit = memo.get(keyOf(job));
+        if (hit) out[at] = hit.value; else misses.push(at);
+      });
+      if (misses.length === 0) return out;
+      let failedCall = false;
+      const keptScore = keepEachCall(memo, 'screen-call', careerSnapshotId, 'job-scoring-screen', runScoreBatch);
+      const callScore = async (...callArgs) => {
+        try { return await keptScore(...callArgs); } catch (error) { failedCall = true; throw error; }
+      };
+      const missJobs = misses.map(at => jobs[at]);
+      const scores = await screenJobsOnCareerRecord({ jobs: missJobs, careerSnapshotId, nodeId, signal, callScore,
         readPinned: resolvePinnedScoringInputForHandler, attemptKind: 'board-intake', prefixReused: true });
-      return jobs.map(job => (scores.has(job) ? screenedScoreRow(job, scores.get(job), careerSnapshotId) : null));
+      missJobs.forEach((job, index) => {
+        const row = scores.has(job) ? screenedScoreRow(job, scores.get(job), careerSnapshotId) : null;
+        out[misses[index]] = row;
+        // A null from a failed call is "not screened", not "passed": only a settled answer is kept.
+        if (row || !failedCall) memo.set(keyOf(job), row);
+      });
+      return out;
     },
     evaluate: async ({ jobs, run, screen }) => {
       const plan = run?.jobPreferencePlan || null;
@@ -758,43 +790,96 @@ export function registerBoardIntakeHandlers(ctx) {
         const roleScreen = roleJudged[index].roleScreen;
         return { index, job: roleScreen ? { ...row, roleScreen } : row };
       });
-      const pool = survivors.filter(at => !screenedAt.has(at)).map(at => roleJudged[at]);
+      const poolAt = survivors.filter(at => !screenedAt.has(at));
+      const pool = poolAt.map(at => roleJudged[at]);
       if (pool.length === 0) return { accepted: [], filtered: [], wrongRole: [...wrongRole], screened };
-      // A listing already ruled out takes no verdict meant for another with its key.
-      for (const [key, indexes] of indexesByKey) indexesByKey.set(key, indexes.filter(index => !wrongRole.has(index) && !screenedAt.has(index)));
       const careerSnapshotId = typeof run?.careerSnapshotId === 'string' ? run.careerSnapshotId : null;
-      const pinned = careerSnapshotId ? await resolvePinnedScoringInputForHandler({ careerSnapshotId }) : null;
-      const result = await evaluatePreferences({
-        jobs: await officialPostingConsumerJobs(pool),
-        identityJob: restoreOfficialPostingConsumerIdentity,
-        jobPreferences: typeof run?.jobPreferences === 'string' ? run.jobPreferences : '',
-        preferencePlan: plan,
-        profile: pinned?.profile || null,
-        careerData: pinned?.careerData || '',
-        signal,
-        callText: callLLMText,
-        callRaw: callLLMRaw,
-        deferCompanyResearch: true,
-        meta: {},
+      const jobPreferences = typeof run?.jobPreferences === 'string' ? run.jobPreferences : '';
+      // Verdicts already paid for come from the memo; only the listings without one are asked.
+      const keyOf = job => answerKey({ stage: 'preference', careerSnapshotId, job, identity: sourceJobKey(job), jobPreferences, preferencePlan: plan });
+      const remembered = [];
+      const missPool = [];
+      pool.forEach((poolJob, poolIndex) => {
+        const hit = memo.get(keyOf(poolJob));
+        if (hit && hit.value && (hit.value.status === 'accepted' || hit.value.status === 'filtered') && hit.value.row) remembered.push({ index: poolAt[poolIndex], ...hit.value });
+        else missPool.push(poolIndex);
       });
-      const place = rows => (Array.isArray(rows) ? rows : []).map(restoreOfficialPostingConsumerIdentity)
-        .map(job => ({ index: indexesByKey.get(sourceJobKey(job))?.shift(), job }))
-        .filter(item => Number.isSafeInteger(item.index));
-      return { accepted: place(result?.acceptedJobs), filtered: place(result?.filteredJobs), wrongRole: [...wrongRole], screened };
+      const accepted = [];
+      const filtered = [];
+      if (missPool.length > 0) {
+        // A listing already ruled out, or answered from the memo, takes no verdict meant for another with its key.
+        const missIndexesByKey = new Map();
+        const missPoolByKey = new Map();
+        missPool.forEach((poolIndex) => {
+          const key = sourceJobKey(pool[poolIndex]);
+          if (!missIndexesByKey.has(key)) { missIndexesByKey.set(key, []); missPoolByKey.set(key, []); }
+          missIndexesByKey.get(key).push(poolAt[poolIndex]);
+          missPoolByKey.get(key).push(pool[poolIndex]);
+        });
+        const pinned = careerSnapshotId ? await resolvePinnedScoringInputForHandler({ careerSnapshotId }) : null;
+        const result = await evaluatePreferences({
+          jobs: await officialPostingConsumerJobs(missPool.map(poolIndex => pool[poolIndex])),
+          identityJob: restoreOfficialPostingConsumerIdentity,
+          jobPreferences,
+          preferencePlan: plan,
+          profile: pinned?.profile || null,
+          careerData: pinned?.careerData || '',
+          signal,
+          callText: keepEachCall(memo, 'preference-call', careerSnapshotId, 'job-preference-evaluation', callLLMText),
+          callRaw: callLLMRaw,
+          deferCompanyResearch: true,
+          meta: {},
+        });
+        const place = (rows, status, into) => (Array.isArray(rows) ? rows : []).map(restoreOfficialPostingConsumerIdentity).forEach((row) => {
+          const key = sourceJobKey(row);
+          const index = missIndexesByKey.get(key)?.shift();
+          const source = missPoolByKey.get(key)?.shift();
+          if (!Number.isSafeInteger(index)) return;
+          into.push({ index, job: row });
+          memo.set(keyOf(source), { status, row });
+        });
+        place(result?.acceptedJobs, 'accepted', accepted);
+        place(result?.filteredJobs, 'filtered', filtered);
+      }
+      for (const entry of remembered) (entry.status === 'accepted' ? accepted : filtered).push({ index: entry.index, job: entry.row });
+      if (remembered.length > 0) { accepted.sort((a, b) => a.index - b.index); filtered.sort((a, b) => a.index - b.index); }
+      return { accepted, filtered, wrongRole: [...wrongRole], screened };
     },
     score: async ({ jobs, careerSnapshotId }) => {
+      const keyOf = job => answerKey({ stage: 'score', careerSnapshotId, job, identity: sourceJobKey(job) });
+      const out = new Array(jobs.length);
+      const misses = [];
+      jobs.forEach((job, at) => {
+        const hit = memo.get(keyOf(job));
+        if (hit && hit.value && typeof hit.value === 'object') out[at] = hit.value; else misses.push(at);
+      });
+      if (misses.length === 0) return out;
+      // The gap review runs after every scoring answer and may be stopped: a scoring answer that came back is kept by its prompt.
+      const callScore = async (prompt, options, ...rest) => {
+        if (options?.task !== 'job-scoring') return runScoreBatch(prompt, options, ...rest);
+        const key = answerKeyOfText('score-call', careerSnapshotId, prompt, options?.cachedPrefix);
+        const hit = memo.get(key);
+        if (hit) return hit.value;
+        const response = await runScoreBatch(prompt, options, ...rest);
+        memo.set(key, response);
+        return response;
+      };
+      const missJobs = misses.map(at => jobs[at]);
       const { scored, sources, failed } = await scoreRowsOnCareerRecord({
-        jobs, careerSnapshotId, nodeId, signal, callScore: runScoreBatch, runGapReview,
+        jobs: missJobs, careerSnapshotId, nodeId, signal, callScore, runGapReview,
         readPinned: resolvePinnedScoringInputForHandler, attemptKind: 'board-intake', prefixReused: true,
       });
       // Returned in the order sent; a row the scorer could not settle comes back marked unscored.
       const scoredByJob = new Map(sources.map((job, index) => [job, scored[index]]));
       const failedSet = new Set(failed);
-      return jobs.map((job) => {
+      missJobs.forEach((job, index) => {
         const row = scoredByJob.get(job);
-        if (row && !failedSet.has(job)) return { ...row, careerSnapshotId };
-        return { ...job, unscored: true, matchScore: UNSCORED_FALLBACK_SCORE };
+        if (row && !failedSet.has(job)) {
+          out[misses[index]] = { ...row, careerSnapshotId };
+          memo.set(keyOf(job), out[misses[index]]);
+        } else out[misses[index]] = { ...job, unscored: true, matchScore: UNSCORED_FALLBACK_SCORE };
       });
+      return out;
     },
     restoreBodies,
     save: records => appendBoardListingRecords(storePath, records, { now: Date.now() }),
@@ -825,7 +910,9 @@ export function registerBoardIntakeHandlers(ctx) {
 
   async function intakeStep(storePath, { canvasFilePath, nodeId, streamIds, deletedKeys = [], deletedSettledKeys = [], careerSnapshotId = null, reevaluate = null, trim = null }, signal) {
     await ensureBoardListingStore(storePath);
-    const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal });
+    const memo = boardAnswerMemo(storePath);
+    await memo.beginStep();
+    const deps = intakeDeps({ canvasFilePath, storePath, nodeId, signal, memo });
     // Cards deleted through a whole Combine give their space back first (compare and set, in the serialized append).
     if (Array.isArray(deletedSettledKeys) && deletedSettledKeys.length > 0) {
       const settled = deletedSettledKeys.filter(key => typeof key === 'string' && key).slice(0, 100000);
@@ -915,11 +1002,19 @@ export function registerBoardIntakeHandlers(ctx) {
       }
     }
     } catch (error) {
+      // Answers already paid for stay for the next step (in a sidecar file too: a quit may follow Pause & save).
+      const answersKept = await memo.keep();
+      const answersReused = memo.stats().reused;
+      Object.assign(record, { answersKept, answersReused });
+      if (answersKept > 0 || answersReused > 0) logger.info(`[BoardIntake][${nodeId}] step ended early: ${answersKept} AI answer(s) kept for resume, ${answersReused} reused`);
       // Stopped from the app side (Pause & save, a removed Board, a quit) is not a failed step.
       if (signal?.aborted) Object.assign(record, { ts: Date.now(), running: false, stopped: true, stopCause: error?.cancelCause || signal.reason?.cancelCause || null });
       else Object.assign(record, { ts: Date.now(), running: false, error: true, errorCode: error?.code || null });
       throw error;
     }
+    const answersReused = memo.stats().reused;
+    const answersKept = await memo.complete();
+    if (answersReused > 0) logger.info(`[BoardIntake][${nodeId}] step reused ${answersReused} AI answer(s) kept from an earlier stop; ${answersKept} still kept`);
     noteMainStep('intake:compact');
     await compactBoardListingStore(storePath, { now: Date.now() }).catch(() => false);
     noteMainStep('intake:capacity');
@@ -955,6 +1050,7 @@ export function registerBoardIntakeHandlers(ctx) {
       Object.assign(record, previous, held(summary), { caughtUp: result.done === true, newestStatusAt: record.newestStatusAt ?? previous.newestStatusAt ?? null });
     }
     // This step's own, also on an idle one: whether it caught up (with its time), the read history, the running rule total.
+    Object.assign(record, { answersKept, answersReused });
     record.lastFinished = { at: finishedAt, caughtUp: result.done === true, newestStatusAt: newestStatusAt(result.streams) ?? previous?.lastFinished?.newestStatusAt ?? null };
     record.history = boardIntakeHistoryWith(carried.history, {
       ts: finishedAt, judged, durationMs: finishedAt - startedAt, ...(reevaluate ? {} : { bytes: boardStepStreamBytes(state.positions, result.streams) }),
@@ -1222,7 +1318,7 @@ export function registerBoardIntakeHandlers(ctx) {
     if (!storePath) return { success: true };
     await ensureBoardListingStore(storePath);
     // A removed Board's records get tombstones in BigQuery (nothing there is deleted).
-    if (removeBoard === true) { await removeBoardListingStore(storePath); await releaseRemovedBoardListingStore(storePath, { log: line => logger.warn(line) }); }
+    if (removeBoard === true) { await removeBoardListingStore(storePath); await removeBoardAnswerMemo(storePath); await releaseRemovedBoardListingStore(storePath, { log: line => logger.warn(line) }); }
     else if (typeof streamId === 'string' && streamId) await appendBoardListingRecords(storePath, [{ t: 'forget', streamId }], { now: Date.now() });
     // A removed Board, or a stream it no longer reads, holds no stream days.
     await forgetBoardStreamHolds({ storePath, nodeId, streamId: removeBoard === true ? null : streamId });

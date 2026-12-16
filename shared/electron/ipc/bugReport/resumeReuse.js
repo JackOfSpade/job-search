@@ -18,7 +18,12 @@ function eventLine(event) {
   const base = `- ${event.at} ${event.type}`;
   if (event.type === 'lookup') {
     const ex = Object.entries(event.excluded || {}).map(([k, n]) => `${k}=${n}`).join(',') || 'none';
-    return `${base} listing=${event.listing || 'n/a'} outcome=${event.outcome} donors=${event.donorCount} excluded=${ex} ms=${event.ms}`;
+    const p = event.pick && typeof event.pick === 'object' ? event.pick : null;
+    const iso = value => (typeof value === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? value : 'n/a');
+    const pick = p
+      ? ` pickedSaved=${iso(p.savedAt)} pickedEdited=${iso(p.editedAt)} untouchedCopy=${p.untouchedCopy === true} sameText=${num(p.sameTextCount)}`
+      : '';
+    return `${base} listing=${event.listing || 'n/a'} outcome=${event.outcome} donors=${event.donorCount} excluded=${ex} ms=${event.ms}${pick}`;
   }
   if (event.type === 'action') {
     return `${base} kind=${event.kind} outcome=${event.outcome} reason=${event.reason} checkedDonor=${event.checkedDonor} ms=${event.ms}`;

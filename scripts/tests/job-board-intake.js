@@ -26,6 +26,7 @@ import { getScopedJobsTelemetry } from '../../shared/electron/ipc/jobs/state.js'
 import { logger } from '../../shared/electron/logger.js';
 import { BOARD_INTAKE_LISTINGS_PER_STEP, boardFailedStrictPreferences, boardTruncatedListingCopy, boardRowJudgedByOtherPlan, boardRowMatchedMembers, applyWithdraw, runBoardIntakeStep, runBoardReevaluationStep } from '../../apps/job-board/electron/ipc/jobs/boardIntake.js';
 import { runBoardPreferenceOverrideStage } from '../../apps/job-board/src/nodes/jobboard/jobBoardPreferenceOverrideStage.js';
+import { __dropAnswerMemosForTests, answerKey, answerMemoPath, boardAnswerMemo } from '../../apps/job-board/electron/ipc/jobs/boardIntakeAnswerMemo.js';
 import { filterAppliedListings } from '../../shared/src/utils/applicationBundleIdentity.js';
 import { addBoardDeletedJobKeys, jobAndVariantKeys } from '../../shared/src/utils/jobListingIdentity.js';
 import {
@@ -1751,6 +1752,187 @@ export default [
       assert.equal(sent[0].screenOnly, undefined);
       assert.equal(sent[0].matchScore, undefined);
       assert.deepEqual(result.jobArrays.flat().map(j => [j.title, j.matchScore]).sort(), [['Engineer 1', 75], ['Engineer 2', 85], ['Engineer 2', 85]]);
+    },
+  },
+  {
+    name: 'board intake answer memo: a step stopped before scoring keeps its screen and preference answers; the next step asks only for scoring, and the file goes',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        __dropAnswerMemosForTests();
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        const sidecar = answerMemoPath(storePath);
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [
+          { type: 'status', code: 'run-started', runId: 'r1', run: { careerSnapshotId: CAREER, jobPreferences: 'remote only' } },
+          ...[job(1), job(2), job(3)].map(j => ({ type: 'listing', runId: 'r1', sourceId: 'indeed', job: j })),
+        ], { now: T0 });
+        let screenCalls = 0;
+        let preferenceCalls = 0;
+        let abortOnScore = true;
+        const controller = new AbortController();
+        const handlers = new Map();
+        registerBoardIntakeHandlers({
+          handleSafe: (channel, fn) => handlers.set(channel, fn),
+          resolvePinnedScoringInputForHandler: async () => ({ profile: { workHistory: [] }, careerData: 'Candidate career evidence.', pinned: true }),
+          runScoreBatch: async (prompt, options) => {
+            if (options.task === 'job-scoring-screen') {
+              screenCalls += 1;
+              const jobs = JSON.parse(prompt.slice(prompt.indexOf('['), prompt.lastIndexOf('\n\nSCREENING PASS')));
+              return { scores: jobs.map(j => ({ index: j.index, matchScore: 90 })) };
+            }
+            if (abortOnScore) { controller.abort(); throw new Error('held by Pause'); }
+            throw new Error('scoring stub');
+          },
+          boardEvaluatePreferences: async ({ jobs }) => {
+            preferenceCalls += jobs.length;
+            return { acceptedJobs: jobs.map(j => ({ ...j, preferenceAssessment: { status: 'accepted', matches: [] } })), filteredJobs: [] };
+          },
+          runGapReview: async () => null, boardBodySources: () => null, boardUnshownMaxAgeMs: null, boardLiveLimits: () => ({ cap: 1e9, stopAt: 1e9, ceiling: 1e9 }),
+        });
+        const step = signal => handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['search-1'] }, signal);
+        await assert.rejects(() => step(controller.signal));
+        assert.equal(screenCalls, 1);
+        assert.equal(preferenceCalls, 3);
+        assert.ok(fs.existsSync(sidecar), 'a step that ended by throwing writes its kept answers');
+        assert.ok(getScopedJobsTelemetry().boardIntake.answersKept >= 6, 'three screen and three preference answers are counted as kept');
+        // A restart: nothing in memory, the sidecar is read.
+        __dropAnswerMemosForTests();
+        abortOnScore = false;
+        const resumed = await step(new AbortController().signal);
+        assert.equal(resumed.success, true);
+        assert.equal(screenCalls, 1, 'no second screen call');
+        assert.equal(preferenceCalls, 3, 'no second preference call');
+        assert.ok(getScopedJobsTelemetry().boardIntake.answersReused >= 6);
+        assert.equal(fs.existsSync(sidecar), false, 'the used answers are removed with the file');
+      } finally {
+        __dropAnswerMemosForTests();
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'board intake answer memo: a screen of 20 listings stopped after 2 of its 4 calls makes only the other 2 on the next step',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        __dropAnswerMemosForTests();
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [
+          { type: 'status', code: 'run-started', runId: 'r1', run: { careerSnapshotId: CAREER } },
+          ...Array.from({ length: 20 }, (_, i) => job(i + 1)).map(j => ({ type: 'listing', runId: 'r1', sourceId: 'indeed', job: j })),
+        ], { now: T0 });
+        let screenCalls = 0;
+        let stopAfter = 2;
+        const controller = new AbortController();
+        const handlers = new Map();
+        registerBoardIntakeHandlers({
+          handleSafe: (channel, fn) => handlers.set(channel, fn),
+          resolvePinnedScoringInputForHandler: async () => ({ profile: { workHistory: [] }, careerData: 'Candidate career evidence.', pinned: true }),
+          runScoreBatch: async (prompt, options) => {
+            if (options.task === 'job-scoring-screen') {
+              screenCalls += 1;
+              if (screenCalls > stopAfter) { controller.abort(); throw new Error('held by Pause'); }
+              const jobs = JSON.parse(prompt.slice(prompt.indexOf('['), prompt.lastIndexOf('\n\nSCREENING PASS')));
+              return { scores: jobs.map(j => ({ index: j.index, matchScore: 90 })) };
+            }
+            throw new Error('scoring stub');
+          },
+          boardEvaluatePreferences: async ({ jobs }) => ({ acceptedJobs: jobs.map(j => ({ ...j, preferenceAssessment: { status: 'accepted', matches: [] } })), filteredJobs: [] }),
+          runGapReview: async () => null, boardBodySources: () => null, boardUnshownMaxAgeMs: null, boardLiveLimits: () => ({ cap: 1e9, stopAt: 1e9, ceiling: 1e9 }),
+        });
+        const step = signal => handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['search-1'] }, signal);
+        await step(controller.signal).catch(() => {});
+        assert.equal(screenCalls, 3, 'two answered calls, then the stop');
+        __dropAnswerMemosForTests();
+        screenCalls = 0;
+        stopAfter = Infinity;
+        await step(new AbortController().signal).catch(() => {});
+        assert.equal(screenCalls, 2, 'only the two calls not yet answered are made');
+      } finally {
+        __dropAnswerMemosForTests();
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'board intake answer memo: an uninterrupted step writes no sidecar file',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        __dropAnswerMemosForTests();
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        const storePath = boardListingStorePath(canvasFilePath, 'board-1');
+        await appendJobListingStreamRecords(path.join(dir, 'job-streams'), 'search-1', [
+          { type: 'status', code: 'run-started', runId: 'r1', run: { careerSnapshotId: CAREER } },
+          { type: 'listing', runId: 'r1', sourceId: 'indeed', job: job(1) },
+        ], { now: T0 });
+        const handlers = new Map();
+        registerBoardIntakeHandlers({
+          handleSafe: (channel, fn) => handlers.set(channel, fn),
+          resolvePinnedScoringInputForHandler: async () => ({ profile: { workHistory: [] }, careerData: 'Candidate career evidence.', pinned: true }),
+          runScoreBatch: async (prompt, options) => {
+            if (options.task === 'job-scoring-screen') return { scores: [{ index: 0, matchScore: 90 }] };
+            throw new Error('scoring stub');
+          },
+          boardEvaluatePreferences: async ({ jobs }) => ({ acceptedJobs: jobs.map(j => ({ ...j, preferenceAssessment: { status: 'accepted', matches: [] } })), filteredJobs: [] }),
+          runGapReview: async () => null, boardBodySources: () => null, boardUnshownMaxAgeMs: null, boardLiveLimits: () => ({ cap: 1e9, stopAt: 1e9, ceiling: 1e9 }),
+        });
+        const done = await handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['search-1'] }, new AbortController().signal);
+        assert.equal(done.success, true);
+        assert.equal(fs.existsSync(answerMemoPath(storePath)), false);
+        assert.deepEqual(fs.readdirSync(path.dirname(storePath)).filter(name => name.includes('paused-answers')), []);
+      } finally {
+        __dropAnswerMemosForTests();
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'board intake answer memo keys: a changed description, career or preference misses, and stages never share an answer',
+    async run() {
+      const base = { stage: 'preference', careerSnapshotId: CAREER, job: job(1, { description: 'A' }), identity: 'k1', jobPreferences: 'remote', preferencePlan: { titles: ['x'] } };
+      const key = over => answerKey({ ...base, ...over });
+      assert.equal(key({}), key({}));
+      assert.notEqual(key({}), key({ job: job(1, { description: 'B' }) }));
+      assert.notEqual(key({}), key({ careerSnapshotId: 'd'.repeat(64) }));
+      assert.notEqual(key({}), key({ jobPreferences: 'onsite' }));
+      assert.notEqual(key({}), key({ preferencePlan: { titles: ['y'] } }));
+      assert.notEqual(key({}), key({ stage: 'screen' }));
+      assert.notEqual(key({ stage: 'screen' }), key({ stage: 'score' }));
+    },
+  },
+  {
+    name: 'board intake answer memo: a corrupt sidecar is ignored and expired answers are dropped',
+    async run() {
+      const dir = tempDir();
+      try {
+        __dropAnswerMemosForTests();
+        const storePath = path.join(dir, 'board.jsonl');
+        fs.writeFileSync(answerMemoPath(storePath), '{not json');
+        const memo = boardAnswerMemo(storePath);
+        await memo.beginStep();
+        assert.equal(memo.size(), 0);
+        memo.set('k', { a: 1 });
+        assert.equal(await memo.keep(), 1);
+        __dropAnswerMemosForTests();
+        const later = boardAnswerMemo(storePath, { now: () => Date.now() + 8 * 24 * 60 * 60 * 1000 });
+        await later.beginStep();
+        assert.equal(later.size(), 0, 'older than 7 days: dropped');
+        __dropAnswerMemosForTests();
+        const again = boardAnswerMemo(storePath);
+        await again.beginStep();
+        assert.deepEqual(again.get('k'), { value: { a: 1 } });
+      } finally {
+        __dropAnswerMemosForTests();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     },
   },
 ];

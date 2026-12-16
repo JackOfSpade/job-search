@@ -39,6 +39,26 @@ const assessment = {
 
 export default [
   {
+    name: 'A small salary with no stated period is pay_period_unclear, explicit periods parse as before',
+    run() {
+      const parse = salary => parseGuaranteedCashOffer({ salary, location: 'Toronto, Ontario, Canada' });
+      const unclear = parse('$7,800 - $10,000 (Employer provided)');
+      assert(unclear.usable === false && unclear.reasonCode === 'pay_period_unclear',
+        `an unstated small range must not be read as annual, got ${JSON.stringify(unclear)}`);
+      const lone = parse('$3,000 relocation');
+      assert(lone.usable && lone.min === 3000 && lone.max === 3000,
+        `a lone small figure without payroll wording is not unclear, got ${JSON.stringify(lone)}`);
+      const annual = parse('$95,000 - $120,000');
+      assert(annual.usable && annual.min === 95000 && annual.max === 120000, 'a salary-sized unstated figure stays annual');
+      const explicitSmall = parse('$7,800 - $10,000 per year');
+      assert(explicitSmall.usable && explicitSmall.min === 7800 && explicitSmall.max === 10000, 'explicit annual wording keeps a small figure annual');
+      const monthly = parse('$7,800 - $10,000 per month');
+      assert(monthly.usable && monthly.min === 93600 && monthly.max === 120000, 'explicit monthly figures are annualized');
+      const hourly = parse('$40 - $50 per hour, 40 hours/week');
+      assert(hourly.usable && hourly.min === 83200 && hourly.max === 104000, 'explicit hourly figures are annualized');
+    },
+  },
+  {
     name: 'Repeated description salary bands remain usable without merging genuinely different offers',
     run() {
       const location = 'Toronto, Ontario, Canada';

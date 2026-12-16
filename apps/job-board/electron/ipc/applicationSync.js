@@ -25,6 +25,7 @@ import {
 import { reconcileApplicationHtmlFromPdf } from './applicationPdfReconcile.js';
 import { replaceApplicationBundleAtomically } from './applicationFileTransaction.js';
 import { logger } from '../../../../shared/electron/logger.js';
+import { announceResumeLibraryChanged } from './resumeLibraryNotify.js';
 import { bundleEditNotes, improvementStatus, logBundleEditNotes, logSavedBundle } from './applicationEditLog.js';
 import { sha256Hex } from '../../../../shared/electron/utils/sha256Hex.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
@@ -111,6 +112,7 @@ function watchWorkspaceEdits(workspace) {
       await captureOrVerifyWorkspaceIdentity(active);
       const html = await readRegisteredWorkspaceHtml(active);
       await logSavedBundle({ root: app.getPath('userData'), workspaceDir: active.workspaceDir, html });
+      announceResumeLibraryChanged();
     }).catch(error => logger.warn(`[ApplicationSync] Could not capture saved application edit: ${error?.message || error}`));
   };
   fs.watchFile(workspace.applicationPath, { interval: 1000, persistent: false }, listener);
@@ -1126,6 +1128,7 @@ async function reconcileWorkspacePdfs(payload) {
       });
       try { await logSavedBundle({ root: app.getPath('userData'), workspaceDir: workspace.workspaceDir, html: reconciledHtml }); }
       catch (error) { logger.warn(`[ApplicationSync] Could not record reconciled edit evidence: ${error?.message || error}`); }
+      if (importedDocuments.length) announceResumeLibraryChanged();
     }
     return {
       importedDocuments,
@@ -1372,6 +1375,7 @@ async function syncWorkspace(payload) {
       updateSyncAttempt(attemptId, {
         status: 'completed', phase: 'completed', finishedAt: Date.now(), manifest,
       });
+      announceResumeLibraryChanged();
       try {
         await logSavedBundle({
           root: app.getPath('userData'), workspaceDir: workspace.workspaceDir, html: mergedHtml,

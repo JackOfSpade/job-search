@@ -108,9 +108,13 @@ export function rankReuseCandidates({ postingText, careerText, candidates } = {}
     return { candidate, score };
   });
   const newest = c => (Date.parse(c?.importedAt) || 0);
-  // Checked résumés come first, then fit, then age.
+  const edited = c => (Number.isFinite(c?.editedAt) ? c.editedAt : newest(c));
+  // Checked résumés come first, then fit, then the latest edit, then originals
+  // before untouched copies, then the newest save.
   scored.sort((a, b) => Number(!!b.candidate?.checked) - Number(!!a.candidate?.checked)
-    || b.score - a.score || newest(b.candidate) - newest(a.candidate));
+    || b.score - a.score || edited(b.candidate) - edited(a.candidate)
+    || Number(!!a.candidate?.untouchedCopy) - Number(!!b.candidate?.untouchedCopy)
+    || newest(b.candidate) - newest(a.candidate));
   const seen = new Set();
   const out = [];
   for (const { candidate } of scored) {

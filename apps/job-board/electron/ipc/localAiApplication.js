@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import electronPkg from 'electron';
+import { announceResumeLibraryChanged } from './resumeLibraryNotify.js';
 import { handleSafe } from '../../../../shared/electron/ipc/ipcUtils.js';
 import { formatOriginalJobListingMarkdown, normaliseJobPostingVariants } from './applicationBundle.js';
 import { ATS_SAFE_PDF_FONT_TOKENS, assertCandidateDashPunctuation, buildCoverLetterDocument, buildResumeDocument, getDesignSystemDir, neutralizeHighlightTextEmphasis, sanitizeDocumentMainHtml } from './resumeHtml.js';
@@ -10489,12 +10490,6 @@ async function resumeAlreadyInFolder(receiptsRoot, canvasFilePath, outputDir) {
   return resumeRecordOf(latest);
 }
 
-// Open cards look once for a reusable résumé, so a newly saved one is announced.
-function announceResumeLibraryChanged() {
-  for (const window of electronPkg.BrowserWindow?.getAllWindows?.() || []) {
-    if (!window.isDestroyed()) window.webContents.send('resume-library-changed');
-  }
-}
 
 
 // LOCAL_AI_PHASE_STAMPS_DIR's own directory, addressed and validated exactly

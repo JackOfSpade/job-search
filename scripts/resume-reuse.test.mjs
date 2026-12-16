@@ -252,3 +252,61 @@ test('a reused pair carries its donor and never counts toward due, recurrence or
     assert.ok(first.diffs > 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+import { assignEditTimes } from '../apps/job-board/electron/ipc/resumeReuseHandlers.js';
+
+const MIN = 60_000;
+const chainDonors = () => {
+  const text = 'Python Kubernetes Terraform';
+  const t = iso => Date.parse(iso);
+  const amazonSaved = '2025-12-15T10:00:00Z';
+  return [
+    { donorJobId: 'yardi', resumeJobId: 'yardi-r', reusedFrom: { jobId: 'wellsky' }, importedAt: '2025-12-16T09:42:00Z', mtimeMs: t('2025-12-16T09:42:00Z') + 500, resumeText: text },
+    { donorJobId: 'wellsky', resumeJobId: 'wellsky-r', reusedFrom: { jobId: 'amazon' }, importedAt: '2025-12-16T03:32:00Z', mtimeMs: t('2025-12-16T03:32:00Z') + 500, resumeText: text },
+    { donorJobId: 'amazon', resumeJobId: 'amazon-r', reusedFrom: null, importedAt: amazonSaved, mtimeMs: t('2025-12-16T03:29:00Z'), resumeText: text },
+  ];
+};
+const rankIds = donors => rankReuseCandidates({ postingText: 'Python Kubernetes', careerText: 'Python Kubernetes', candidates: donors }).map(c => c.donorJobId);
+
+test('an edited original outranks its untouched copies of identical text', () => {
+  const donors = assignEditTimes(chainDonors());
+  const by = Object.fromEntries(donors.map(d => [d.donorJobId, d]));
+  assert.equal(by.amazon.untouchedCopy, false);
+  assert.equal(by.wellsky.untouchedCopy, true);
+  assert.equal(by.yardi.untouchedCopy, true);
+  assert.equal(by.wellsky.editedAt, by.amazon.mtimeMs);
+  assert.equal(by.yardi.editedAt, by.amazon.mtimeMs);
+  assert.deepEqual(rankIds(donors), ['amazon']);
+});
+
+test('an edited copy outranks the original at equal text and fit', () => {
+  const donors = assignEditTimes(chainDonors());
+  const yardi = donors.find(d => d.donorJobId === 'yardi');
+  yardi.mtimeMs = Date.parse('2025-12-17T00:00:00Z');
+  assignEditTimes(donors);
+  assert.equal(yardi.untouchedCopy, false);
+  assert.deepEqual(rankIds(donors), ['yardi']);
+});
+
+test('a copy whose source is gone keeps its own time but stays an untouched copy', () => {
+  const [donor] = assignEditTimes([{ donorJobId: 'x', resumeJobId: 'x-r', reusedFrom: { jobId: 'gone' }, importedAt: '2025-12-16T03:32:00Z', mtimeMs: Date.parse('2025-12-16T03:32:00Z') + 1000, resumeText: 'a' }]);
+  assert.equal(donor.untouchedCopy, true);
+  assert.equal(donor.editedAt, Date.parse('2025-12-16T03:32:00Z'));
+});
+
+test('reuse cycles do not loop', () => {
+  const donors = assignEditTimes([
+    { donorJobId: 'a', resumeJobId: 'a', reusedFrom: { jobId: 'b' }, importedAt: '2025-01-01T00:00:00Z', mtimeMs: 0, resumeText: 'a' },
+    { donorJobId: 'b', resumeJobId: 'b', reusedFrom: { jobId: 'a' }, importedAt: '2025-01-02T00:00:00Z', mtimeMs: 0, resumeText: 'a' },
+  ]);
+  assert.ok(donors.every(d => Number.isFinite(d.editedAt)));
+});
+
+test('checked still ranks first and fit still beats edit time', () => {
+  const t = iso => Date.parse(iso);
+  const fit = { donorJobId: 'fit', resumeText: 'Python Kubernetes', importedAt: '2025-01-01T00:00:00Z', editedAt: t('2025-01-01T00:00:00Z') };
+  const recentEdit = { donorJobId: 'recent', resumeText: 'Python only', importedAt: '2025-01-01T00:00:00Z', editedAt: t('2025-06-01T00:00:00Z') + MIN };
+  const checked = { donorJobId: 'checked', resumeText: 'Go', checked: true, importedAt: '2024-01-01T00:00:00Z', editedAt: t('2024-01-01T00:00:00Z') };
+  assert.deepEqual(rankIds([recentEdit, fit]), ['fit', 'recent']);
+  assert.deepEqual(rankIds([recentEdit, fit, checked])[0], 'checked');
+});
