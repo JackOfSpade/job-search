@@ -975,5 +975,53 @@ export default [{
       fs.rmSync(dir, { recursive: true, force: true });
     }
   },
+}, {
+  name: 'bigquery: row lines stay strict JSON for hostile coverage records',
+  run() {
+    const hostile = {
+      sep: 'a\u2028b\u2029c',
+      controls: 'x\u0000y\u0001z\u001f\u007f\u0085',
+      nonchar: 'p\uFFFEq\uFFFFr\uFDD0s',
+      lone: `ok${'\uD83D'}${'\uDE00'.slice(0, 0)}cut`,
+      loneLow: 'a\uDE00b',
+      cutPair: '😀😀'.slice(0, 3),
+      nan: NaN, inf: Infinity, negZero: -0,
+      ['k\u2028\u0000\uD800']: 'v',
+    };
+    const row = buildBigQueryRow('listing_coverage', { identity: 'cov-1', columns: { platform: 'x', record: { kind: 'coverage', ...hostile } } });
+    const line = bigQueryRowLine(row);
+    assert.equal(typeof line, 'string');
+    assert.doesNotThrow(() => JSON.parse(line));
+    assert.equal(/[\u0000-\u001f\u2028\u2029]/.test(line), false);
+    assert.equal(line.isWellFormed(), true);
+    assert.equal(/\\u0000|\\ud[89a-f][0-9a-f]{2}|\p{Noncharacter_Code_Point}/iu.test(line), false);
+    const parsed = JSON.parse(line).record;
+    assert.equal(parsed.sep, 'a\u2028b\u2029c');
+    assert.equal(parsed.controls.includes('\u0000'), false);
+    assert.equal(parsed.nan, null);
+    assert.equal(parsed.inf, null);
+    assert.equal(parsed.negZero, 0);
+  },
+}, {
+  name: 'bigquery: an unserializable row is dropped with a content-free warning and counted',
+  async run() {
+    await withOutbox(async () => {
+      const secret = 'SECRET-ROW-CONTENT';
+      const bad = buildBigQueryRow('listing_coverage', { identity: 'bad', columns: { record: { secret, big: 10n } } });
+      const good = buildBigQueryRow('listing_coverage', { identity: 'good', columns: { record: { fine: true } } });
+      assert.equal(bigQueryRowLine(bad), null);
+      const warnings = [];
+      setBigQueryOutboxLogger({ warn: m => warnings.push(m) });
+      try {
+        enqueueBigQueryRows('listing_coverage', [bad, good]);
+        assert.equal(await flushBigQueryBuffer(), 1);
+      } finally { setBigQueryOutboxLogger(null); }
+      assert.equal((await readBigQueryOutboxState()).invalidJsonRows, 1);
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0].includes(secret), false);
+      const counts = await countBigQueryOutboxRows();
+      assert.equal(counts.open, 1);
+    });
+  },
 }];
 

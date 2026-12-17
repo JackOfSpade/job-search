@@ -348,12 +348,31 @@ function validateCompensationEvidenceSubmissionCore(rawAssessments, expectedCurr
       const min = Number(range?.min);
       const max = Number(range?.max);
       const currency = String(range?.currency || '').trim().toUpperCase();
-      const grounded = sourcesPresentInGroundedResearch([range], groundedResearch)[0];
-      if (!grounded || !isAuditableCompensationSource(grounded)
-        || !(Number.isFinite(min) && min > 0 && Number.isFinite(max) && max >= min)
-        || (expectedCurrency && currency !== expectedCurrency)) {
+      const where = `Invalid comparable compensation range for assessment index ${assessment.index}`;
+      // Value/currency failures keep their long-standing message (pinned by the legacy-error fixture).
+      const legacyRangeMessage = `${where}: comparable=true requires a positive annual range in ${expectedCurrency || 'the offer currency'} and a direct auditable source URL present in the supplied grounded research.`;
+      if (!(Number.isFinite(min) && min > 0 && Number.isFinite(max) && max >= min)) {
         throw compensationAssessmentValidationError(
-          `Invalid comparable compensation range for assessment index ${assessment.index}: comparable=true requires a positive annual range in ${expectedCurrency || 'the offer currency'} and a direct auditable source URL present in the supplied grounded research.`,
+          legacyRangeMessage,
+          'COMPENSATION_RANGE_INVALID',
+        );
+      }
+      if (expectedCurrency && currency !== expectedCurrency) {
+        throw compensationAssessmentValidationError(
+          legacyRangeMessage,
+          'COMPENSATION_RANGE_INVALID',
+        );
+      }
+      if (!String(range?.sourceName || range?.title || '').trim()) {
+        throw compensationAssessmentValidationError(
+          `${where}: sourceName is blank; set it to the publisher name of the source.`,
+          'COMPENSATION_RANGE_INVALID',
+        );
+      }
+      const grounded = sourcesPresentInGroundedResearch([range], groundedResearch)[0];
+      if (!grounded || !isAuditableCompensationSource(grounded)) {
+        throw compensationAssessmentValidationError(
+          `${where}: source URL ${String(range?.sourceUrl || range?.url || '').trim() || '(empty)'} does not appear in this cohort's grounded research section; copy the URL character-for-character from that section.`,
           'COMPENSATION_RANGE_INVALID',
         );
       }
@@ -1922,8 +1941,8 @@ function collectCompensationProblems(issues, rows, currencies, section, entity, 
     if (!(Number.isFinite(min) && min > 0 && Number.isFinite(max) && max >= min)) issues.add('comp.range-values', at);
     const currency = String(currencies[assessment.index] || '').trim().toUpperCase();
     if (currency && String(range.currency || '').trim().toUpperCase() !== currency) issues.add('comp.range-currency', at, { value: range.currency });
-    const grounded = sourcesPresentInGroundedResearch([range], section)[0];
-    if (!grounded || !isAuditableCompensationSource(grounded)) issues.add('comp.range-source', at);
+    if (!String(range.sourceName || range.title || '').trim()) issues.add('comp.range-source-name', at);
+    if (!sourcesPresentInGroundedResearch([range], section).length) issues.add('comp.range-source-url', at);
     if (batch && !isEvidencePresentInSection(range.evidenceQuote, section)) issues.add('comp.range-quote', at);
     if (batch && !isEvidencePresentInSection(range.sourceDate, section, 3)) issues.add('comp.range-date', at);
   }

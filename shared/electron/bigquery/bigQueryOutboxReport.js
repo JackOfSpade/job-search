@@ -94,6 +94,7 @@ export function bigQueryOutboxMarkdown(evidence = null, { now = Date.now(), list
       const byTable = Object.entries(state.loadedRowsByTable || {}).sort((a, b) => num(b[1]) - num(a[1]));
       if (byTable.length) lines.push(`- Rows loaded by table: ${byTable.map(([table, rows]) => `\`${table}\` ${num(rows)}`).join(' · ')}`);
       if (num(state.droppedBrokenLines)) lines.push(`- Broken lines dropped before loading (a crash mid-write): ${num(state.droppedBrokenLines)}`);
+      if (num(state.invalidJsonRows)) lines.push(`- ⚠️ Rows dropped because they could not be serialized to valid JSON: ${num(state.invalidJsonRows)}`);
       const failed = Array.isArray(state.failedBatches) ? state.failedBatches : [];
       const rejected = failed.filter(entry => !entry?.loadedSkippingBadRows);
       const partial = failed.filter(entry => entry?.loadedSkippingBadRows);

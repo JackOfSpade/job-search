@@ -60,6 +60,7 @@ const APPEND_LOCK = { staleMs: 30000, timeoutMs: 15000 };
 let config = null; // { dir, app, now, maxBytes }
 let outboxSize = { bytes: 0, at: -Infinity };
 let droppedSinceState = 0;
+let invalidSinceState = 0;
 let buffer = new Map(); // table -> rows[]
 let bufferRows = 0;
 let lowPriorityRows = 0;
@@ -135,15 +136,25 @@ function toTimestamp(value, fallback) {
  * that BigQuery's JSON reader refuses, failing the row; it becomes U+FFFD.
  */
 export function bigQueryRowLine(row) {
-  const line = JSON.stringify(row, (_key, value) => (typeof value === 'string' && !value.isWellFormed() ? value.toWellFormed() : value));
-  // Common path: no lone-surrogate or NUL escape in the output (keys included).
-  if (typeof line !== 'string' || !/\\u(?:d[89a-f][0-9a-f]{2}|0000)/i.test(line)) return line;
-  return JSON.stringify(cleanForBigQuery(JSON.parse(line)));
+  try {
+    let line = JSON.stringify(row, (_key, value) => (typeof value === 'string' && !value.isWellFormed() ? value.toWellFormed() : value));
+    if (typeof line !== 'string') return null;
+    // Slow path: a lone-surrogate or NUL escape, or a raw noncharacter, in the output (keys included).
+    if (/\\u(?:d[89a-f][0-9a-f]{2}|0000)|\p{Noncharacter_Code_Point}/iu.test(line)) line = JSON.stringify(cleanForBigQuery(JSON.parse(line)));
+    // U+2028/U+2029 are legal in JSON strings but break line-splitting readers; the escape means the same text.
+    line = line.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    return isStrictRowLine(line) ? line : null;
+  } catch { return null; }
+}
+
+function isStrictRowLine(line) {
+  if (typeof line !== 'string' || !line || !line.isWellFormed() || /[\u0000-\u001f\u2028\u2029]/.test(line)) return false;
+  try { const parsed = JSON.parse(line); return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed); } catch { return false; }
 }
 
 function cleanBigQueryText(text) {
   const wellFormed = text.isWellFormed() ? text : text.toWellFormed();
-  return wellFormed.includes('\u0000') ? wellFormed.replaceAll('\u0000', '\uFFFD') : wellFormed;
+  return wellFormed.replace(/[\u0000\p{Noncharacter_Code_Point}]/gu, '\uFFFD');
 }
 
 function cleanForBigQuery(value) {
@@ -217,6 +228,7 @@ export function configureBigQueryOutbox({ root, app = null, now = () => Date.now
   queuedKeys.clear();
   outboxSize = { bytes: 0, at: -Infinity };
   droppedSinceState = 0;
+  invalidSinceState = 0;
   config = typeof root === 'string' && path.isAbsolute(root)
     ? { dir: path.join(root, 'bigquery-outbox'), app, now, maxBytes }
     : null;
@@ -368,14 +380,17 @@ export async function readBigQueryOutboxRows(table, match, { hint = '' } = {}) {
 }
 
 async function recordDropped() {
-  if (!droppedSinceState) return;
+  if (!droppedSinceState && !invalidSinceState) return;
   const count = droppedSinceState;
+  const invalid = invalidSinceState;
   droppedSinceState = 0;
+  invalidSinceState = 0;
   await updateBigQueryOutboxState((s) => {
-    s.droppedRows = (Number(s.droppedRows) || 0) + count;
+    if (count) s.droppedRows = (Number(s.droppedRows) || 0) + count;
+    if (invalid) s.invalidJsonRows = (Number(s.invalidJsonRows) || 0) + invalid;
     s.lastDropAt = config.now();
     return s;
-  }).catch(() => { droppedSinceState += count; });
+  }).catch(() => { droppedSinceState += count; invalidSinceState += invalid; });
 }
 
 async function endsWithoutNewline(file) {
@@ -415,6 +430,11 @@ export async function flushBigQueryBuffer() {
         let size = await outboxBytes();
         for (const row of fresh) {
           const line = bigQueryRowLine(row);
+          if (line === null) {
+            invalidSinceState += 1;
+            warn(`[bigquery] ${table}: a row could not be serialized to valid JSON and was dropped (dedup_key ${String(row.dedup_key).slice(0, 64)})`);
+            continue;
+          }
           const bytes = Buffer.byteLength(line) + 1;
           if (size + bytes > (lowPriorityTables.has(table) ? config.maxBytes * LOW_PRIORITY_BYTE_SHARE : config.maxBytes)) { droppedSinceState += 1; continue; }
           size += bytes;

@@ -3,7 +3,7 @@ import { assert, canonicalizeGeneratedUntrustedBoundaryNonces, RESEARCH_MIN_FIT_
 import { readFileSync } from 'node:fs';
 import { registerNonApiAiHandlers, submitWorkerResponse } from '../../shared/electron/ipc/nonApiAi.js';
 import { __runWithIpcRequestContextForTests } from '../../shared/electron/ipc/ipcUtils.js';
-import { __processCompensationCohortBatchesForTests } from '../../apps/job-board/electron/ipc/jobs/compensationResearch.js';
+import { __processCompensationCohortBatchesForTests, validateCompensationEvidenceSubmission } from '../../apps/job-board/electron/ipc/jobs/compensationResearch.js';
 import { readJobsSource } from './jobsSourceFixture.mjs';
 import { JOB_COMPENSATION_METHOD_VERSION } from '../../shared/src/utils/jobCompensationVersion.js';
 import { buildCompensationAssessmentListings, buildCompensationPersonalSalaryEvidence, buildCompensationResearchPrompt, compensationContextForSalary, compensationPersonalizationSignature, compensationResearchCacheKey, COMPENSATION_RESEARCH_PROMPT_VERSION, researchCompensationAssessments, resolveCompensationCareerInputs } from '../../dev/electron/ipc/jobs.js';
@@ -1828,5 +1828,38 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
     'the assessment prompt must allow cross-currency conversion only from a rate quoted in the same cohort grounded section');
     assert(COMPENSATION_RESEARCH_PROMPT_VERSION === 3 && JOB_COMPENSATION_METHOD_VERSION === 8,
       `the three-tier verdict must bump the method version, got ${COMPENSATION_RESEARCH_PROMPT_VERSION} and ${JOB_COMPENSATION_METHOD_VERSION}`);
+  },
+}, {
+  name: 'Grounded source matching tolerates trailing slash, www, fragment and scheme variants but not invented URLs',
+  run() {
+    const section = 'Pay data: https://example.com/salaries/engineer?role=1 and more.';
+    const canonical = 'https://example.com/salaries/engineer?role=1';
+    for (const variant of [
+      'https://example.com/salaries/engineer/?role=1',
+      'https://www.example.com/salaries/engineer?role=1',
+      'https://example.com/salaries/engineer?role=1#top',
+      'http://EXAMPLE.com/salaries/engineer?role=1',
+    ]) {
+      const out = sourcesPresentInGroundedResearch([{ sourceUrl: variant, sourceName: 'X' }], section);
+      assert(out.length === 1 && out[0].url === canonical, `${variant} must map to the section URL, got ${JSON.stringify(out)}`);
+    }
+    for (const invented of ['https://example.com/salaries/designer?role=1', 'https://example.com/salaries/engineer?role=2', 'https://other.com/salaries/engineer?role=1']) {
+      assert(sourcesPresentInGroundedResearch([{ sourceUrl: invented }], section).length === 0, `${invented} must be rejected`);
+    }
+  },
+}, {
+  name: 'Compensation submission reports blank sourceName and missing URL as separate specific failures',
+  run() {
+    const section = 'Salary page https://example.com/pay';
+    const row = (extra) => [{ index: 0, comparableRanges: [{ comparable: true, min: 100000, max: 150000, currency: 'CAD', sourceName: 'Example', sourceUrl: 'https://example.com/pay', ...extra }] }];
+    const fail = (extra) => { try { validateCompensationEvidenceSubmission(row(extra), ['CAD'], section); } catch (error) { return error; } return null; };
+    assert(fail({ sourceUrl: 'https://www.example.com/pay/#x' }) === null, 'a loose URL variant must be accepted');
+    const blank = fail({ sourceName: '  ' });
+    assert(blank && /assessment index 0: sourceName is blank/.test(blank.message) && !/example\.com/.test(blank.message), `blank-name message: ${blank?.message}`);
+    const missing = fail({ sourceUrl: 'https://invented.test/made-up' });
+    assert(missing && /assessment index 0: source URL https:\/\/invented\.test\/made-up does not appear/.test(missing.message), `missing-URL message: ${missing?.message}`);
+    for (const error of [blank, missing]) {
+      assert(!/invented|example\.com|100000/.test(JSON.stringify(error.validationDiagnostic || {})), 'diagnostic metadata must not carry URLs or values');
+    }
   },
 }];

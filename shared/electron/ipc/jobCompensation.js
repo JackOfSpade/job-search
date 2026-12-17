@@ -1322,9 +1322,27 @@ export function sourcesPresentInGroundedResearch(sources, groundedResearch) {
       }
     }
   }
+  // Loose key: scheme-insensitive, host without leading www., no fragment, no
+  // trailing slashes, default ports dropped (done by URL), query kept.
+  const looseKey = (canonical) => {
+    try {
+      const parsed = new URL(canonical);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      const port = parsed.port && !['80', '443'].includes(parsed.port) ? `:${parsed.port}` : '';
+      const path = parsed.pathname.replace(/\/+$/, '');
+      return `${host}${port}${path}${parsed.search}`;
+    } catch { return ''; }
+  };
+  const byLooseKey = new Map();
+  for (const canonical of mentioned) {
+    const key = looseKey(canonical);
+    if (key && !byLooseKey.has(key)) byLooseKey.set(key, canonical);
+  }
   return (Array.isArray(sources) ? sources : []).flatMap((source) => {
-    const url = canonicalHttpUrl(source?.url || source?.sourceUrl);
-    if (!url || !mentioned.has(url)) return [];
+    const supplied = canonicalHttpUrl(source?.url || source?.sourceUrl);
+    if (!supplied) return [];
+    const url = mentioned.has(supplied) ? supplied : byLooseKey.get(looseKey(supplied));
+    if (!url) return [];
     return [{ ...source, url }];
   });
 }
