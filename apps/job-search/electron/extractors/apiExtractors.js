@@ -3651,6 +3651,9 @@ function mapDiceListing(job) {
   };
 }
 
+/** Waits before re-asking Dice for a page it answered with HTTP 429 (opt-in via options.throttleRetry). */
+export const DICE_THROTTLE_RETRY_WAITS_MS = Object.freeze([30000, 60000, 120000, 180000, 300000, 300000, 300000]);
+
 /**
  * Fetch one Dice page with the established retry / 500-key-refresh policy.
  * `requestPage` is an intentionally narrow test seam: production leaves it
@@ -3811,7 +3814,38 @@ export async function fetchDiceListings(query, location = '', signal = null, max
     const params = new URLSearchParams(baseParams);
     params.set('page', String(page));
     const url = `https://job-search-api.svc.dhigroupinc.com/v1/dice/jobs/search?${params}`;
-    const r = await fetchDicePage(url, signal, options?.requestPage || null);
+    const throttleRetry = options?.throttleRetry;
+    const throttleWaits = Array.isArray(throttleRetry?.waitsMs) && throttleRetry.waitsMs.length ? throttleRetry.waitsMs : null;
+    const gate = throttleRetry?.gate || null;
+    const waitForGate = async () => {
+      while (gate && Number(gate.until) > Date.now()) {
+        await sleepUnlessAborted(Math.min(1000, Number(gate.until) - Date.now()), signal);
+        if (signal?.aborted) throw new Error('Aborted');
+      }
+    };
+    await waitForGate();
+    let r = await fetchDicePage(url, signal, options?.requestPage || null);
+    if (signal?.aborted) throw new Error('Aborted');
+    if (throttleWaits) {
+      for (let attempt = 0; attempt < throttleWaits.length && !r?.ok
+        && (Number(r?.status) === 429 || r?.warning?.code === 'http-429') && !signal?.aborted; attempt++) {
+        const wait = Math.max(0, Number(throttleWaits[attempt]) || 0);
+        const until = Date.now() + wait;
+        if (gate) gate.until = Math.max(Number(gate.until) || 0, until);
+        logger.warn(`[Dice API] page ${page} of "${query}" returned 429; waiting ${Math.ceil(wait / 1000)}s before retry ${attempt + 1}/${throttleWaits.length}`);
+        try {
+          throttleRetry.onWait?.({ attempt: attempt + 1, attempts: throttleWaits.length, waitMs: wait, until, page });
+          while (!signal?.aborted && Date.now() < until) {
+            await sleepUnlessAborted(Math.min(1000, until - Date.now()), signal);
+          }
+        } finally {
+          throttleRetry.onWaitEnd?.();
+        }
+        if (signal?.aborted) throw new Error('Aborted');
+        r = await fetchDicePage(url, signal, options?.requestPage || null);
+        if (signal?.aborted) throw new Error('Aborted');
+      }
+    }
     // safeApiFetch converts a user abort into a non-OK envelope. Preserve the
     // caller's cancellation contract instead of laundering it into a source
     // failure/truncation diagnostic.

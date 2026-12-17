@@ -7,7 +7,7 @@ import { normalizeJobSearchInitialLookbackDays, providerLookbackDaysForStart, re
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
 import { beginManualScraperRun } from '../browser/manualScraper.js';
 import { HTTP_SOURCE_SITE_HOSTS, httpSourceSlotKey, siteWaitProgress, withScrapeSlot } from '../../../../../shared/electron/ipc/scrapeSlots.js';
-import { buildGeoTermSet, enrichLinkedInDescriptionsBrowser, fetchDiceListings, fetchLinkedInJobs, fetchRemoteOKJobs, fetchUSAJobs, fetchWeWorkRemotelyJobs, warmDiceApiKey } from '../../extractors/apiExtractors.js';
+import { buildGeoTermSet, enrichLinkedInDescriptionsBrowser, DICE_THROTTLE_RETRY_WAITS_MS, fetchDiceListings, fetchLinkedInJobs, fetchRemoteOKJobs, fetchUSAJobs, fetchWeWorkRemotelyJobs, warmDiceApiKey } from '../../extractors/apiExtractors.js';
 import { jobsTelemetry } from '../../../../../shared/electron/ipc/jobs/state.js';
 import { logger } from '../../../../../shared/electron/logger.js';
 import { ACTIVE_SOURCE_ID_SET, filterJobsByDescriptionEvidence, getQueryProgressTotal, sanitizeWalkGuards } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
@@ -1396,7 +1396,48 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
       // only fetch descriptions for jobs that will actually be scored/shown.
       await warmDiceApiKey(s);
       logger.info(`[Dice API] Fan-out starting: ${queries.length} queries, 350ms interval`);
-      return queryFanOut(queries, countQueries('dice', pairFetch('dice', (q, sig, where, queryLimits) => fetchDiceListings(q, where, sig, daysForSource('dice'), queryLimits))), s, 4, 350, 'Dice API');
+      // One gate per run: a 429 in any query pauses every query's requests.
+      const gate = { until: 0 };
+      let waiting = 0;
+      let ticker = null;
+      let latest = null;
+      const tick = () => {
+        if (!latest) return;
+        const secs = Math.max(0, Math.ceil((Math.max(gate.until, latest.until) - Date.now()) / 1000));
+        const ss = String(secs % 60).padStart(2, '0');
+        send({ nodeId, sourceId: 'dice', status: 'searching', detail: `Dice is rate limiting · retrying in ${Math.floor(secs / 60)}:${ss} (attempt ${latest.attempt} of ${latest.attempts})` });
+      };
+      const stopTicker = () => {
+        if (ticker) clearInterval(ticker);
+        ticker = null;
+      };
+      let everWaited = false;
+      const onWait = (info) => {
+        everWaited = true;
+        waiting += 1;
+        latest = info;
+        tick();
+        if (!ticker) ticker = setInterval(tick, 1000);
+      };
+      const onWaitEnd = () => {
+        waiting = Math.max(0, waiting - 1);
+        if (waiting === 0) {
+          stopTicker();
+          latest = null;
+          send({ nodeId, sourceId: 'dice', status: 'searching', detail: null });
+        }
+      };
+      const throttleRetry = { waitsMs: DICE_THROTTLE_RETRY_WAITS_MS, gate, onWait, onWaitEnd };
+      try {
+        return await queryFanOut(queries, countQueries('dice', pairFetch('dice', (q, sig, where, queryLimits) => fetchDiceListings(q, where, sig, daysForSource('dice'), queryLimits, { throttleRetry }))), s, 4, 350, 'Dice API');
+      } finally {
+        stopTicker();
+        if (latest || waiting) {
+          latest = null;
+          waiting = 0;
+        }
+        if (everWaited) send({ nodeId, sourceId: 'dice', status: 'searching', detail: null });
+      }
     }},
   ].filter(task => ACTIVE_SOURCE_ID_SET.has(task.sourceId) && (!onlySources || onlySources.has(task.sourceId)));
 

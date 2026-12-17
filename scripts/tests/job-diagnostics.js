@@ -2127,7 +2127,7 @@ export default [
         { id: 'low-2', type: 'jobcard', data: { hubId: 'board-low', matchScore: 69 } },
         { id: 'ok-1', type: 'jobcard', data: { hubId: 'board-low', matchScore: 40, localApplication: { path: 'kept' } } },
       ], []);
-      assert(emptyLooking.split('\n').some(line => line.startsWith('- Board ') && line.includes('cards=3 (showable=1 · below-70=2 · closed=0)') && line.includes('reserve=2')),
+      assert(emptyLooking.split('\n').some(line => line.startsWith('- Board ') && line.includes('cards=3 (showable=0 · below-70=3 · closed=0)') && line.includes('reserve=2')),
         `the Board line must say how many of its cards it can show, got:\n${emptyLooking}`);
       const sourceLines = report.split('\n').filter(line => line.includes('  - Sources:'));
       const sourceCorrelations = sourceLines.map(line => line.match(/#[a-f0-9]{10}/)?.[0]).filter(Boolean);
@@ -13998,13 +13998,13 @@ export default [
       assert(afterDismiss.scoreRangeMin === 82 && afterDismiss.scoreRangeMax === 82, 'board stats: score range follows live cards');
       assert(afterDismiss.scoreThreshold === 82, 'board stats: out-of-range active threshold clamps to remaining score');
       assert(afterDismiss.sourceFilter === null, 'board stats: dismissed active source filter clears');
-      // Cards below 70 stay out of the slider's range; a card holding an application shows whatever its score, so it counts.
+      // Cards below 70 stay out of the slider's range; a card holding an application is held to the floor too.
       const floored = deriveBoardCardStats([
         ...nodes,
         { id: 'low', type: 'jobcard', data: { hubId: 'board', source: 'indeed', matchScore: 56 } },
         { id: 'applied', type: 'jobcard', data: { hubId: 'board', source: 'indeed', matchScore: 64, localApplication: { id: 'x' } } },
       ], 'board', {});
-      assert(floored.resultCount === 4 && floored.scoreRangeMin === 64 && floored.scoreRangeMax === 90, `board stats: slider range skips hidden below-70 cards (${floored.scoreRangeMin}–${floored.scoreRangeMax})`);
+      assert(floored.resultCount === 4 && floored.scoreRangeMin === 82 && floored.scoreRangeMax === 90, `board stats: slider range skips hidden below-70 cards (${floored.scoreRangeMin}–${floored.scoreRangeMax})`);
       const allLow = deriveBoardCardStats([{ id: 'low', type: 'jobcard', data: { hubId: 'board', matchScore: 56 } }], 'board', {});
       assert(allLow.scoreRangeMin === 56 && allLow.scoreRangeMax === 56, 'board stats: with no showable card the range falls back to every score');
       const empty = deriveBoardCardStats([], 'board', { scoreThreshold: 80, sourceFilter: 'indeed' });

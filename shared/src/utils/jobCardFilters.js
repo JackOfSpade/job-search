@@ -201,3 +201,14 @@ export function hubCardFilter(hubData = {}) {
     cardFloor: BOARD_CARD_MIN_SCORE,
   };
 }
+
+// hubCardFilter(hubData) with the given overrides applied where they are not
+// undefined (null is a real value: it clears the source filter). Always keeps
+// `cardFloor`, so a relayout hides the same cards the group badge does not count.
+export function hubCardFilterWithOverrides(hubData = {}, { sourceFilter, scoreThreshold, showReviewCards } = {}) {
+  const filter = hubCardFilter(hubData);
+  if (sourceFilter !== undefined) filter.sourceFilter = sourceFilter;
+  if (scoreThreshold !== undefined) filter.scoreThreshold = scoreThreshold;
+  if (showReviewCards !== undefined) filter.showReviewCards = showReviewCards;
+  return filter;
+}

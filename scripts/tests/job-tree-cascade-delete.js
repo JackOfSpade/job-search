@@ -1,7 +1,8 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 
-import { expandJobTreeDeletion } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { expandJobTreeDeletion, computeJobTreeView } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
+import { hubCardFilterWithOverrides } from '../../shared/src/utils/jobCardFilters.js';
 import {
   beginJobCardDisplayRemoval,
   isJobCardDisplayRemoval,
@@ -214,6 +215,42 @@ export default [
       // Once released, a user deleting the same group cascades again.
       const userOut = expandJobTreeDeletion([byId(live, 'R1')], live, { skipCascadeFrom });
       assert.deepStrictEqual(ids(userOut), ['R1', 'c1', 'c2']);
+    },
+  },
+  {
+    name: 'hubCardFilterWithOverrides keeps cardFloor and applies only defined overrides',
+    run: async () => {
+      const hub = { sourceFilter: 'indeed', scoreThreshold: 40, showReviewCards: true };
+      const none = hubCardFilterWithOverrides(hub, {});
+      assert.strictEqual(none.cardFloor, 70);
+      assert.strictEqual(none.sourceFilter, 'indeed');
+      assert.strictEqual(none.scoreThreshold, 40);
+      assert.strictEqual(none.showReviewCards, true);
+      const over = hubCardFilterWithOverrides(hub, { sourceFilter: null, scoreThreshold: 0, showReviewCards: false });
+      assert.strictEqual(over.sourceFilter, null, 'null source override is honored');
+      assert.strictEqual(over.scoreThreshold, 0, 'zero threshold override is honored');
+      assert.strictEqual(over.showReviewCards, false);
+      assert.strictEqual(over.cardFloor, 70);
+      assert.strictEqual(hubCardFilterWithOverrides(hub).cardFloor, 70);
+    },
+  },
+  {
+    name: 'computeJobTreeView with the override filter hides a group holding only below-70 cards',
+    run: async () => {
+      const live = [
+        { id: 'hub', type: 'jobboard', position: { x: 0, y: 0 }, data: {} },
+        group('Glow', 'role', ['low']),
+        group('Ghigh', 'role', ['high']),
+        card('low', 'hub', { matchScore: 55 }),
+        card('high', 'hub', { matchScore: 80 }),
+      ];
+      const hidden = (nodes, id) => !!byId(nodes, id).hidden;
+      const withFloor = computeJobTreeView(live, 'hub', hubCardFilterWithOverrides({}, { scoreThreshold: 0 }));
+      assert.strictEqual(hidden(withFloor, 'low'), true, 'below-70 card hidden');
+      assert.strictEqual(hidden(withFloor, 'Glow'), true, 'group of only below-70 cards hidden');
+      assert.strictEqual(hidden(withFloor, 'Ghigh'), false, 'group with a 70+ card stays');
+      const floorless = computeJobTreeView(live, 'hub', { sourceFilter: null, scoreThreshold: 0, showReviewCards: true });
+      assert.strictEqual(hidden(floorless, 'Glow'), false, 'old floor-less filter leaves the group visible');
     },
   },
 ];

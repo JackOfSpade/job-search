@@ -32,7 +32,7 @@ import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '
 import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { logJobTreeRelayout } from '../../../../shared/src/utils/jobTreeRelayoutLog';
 import { JOB_COMPENSATION_METHOD_VERSION, jobBoardSalaryNeedsRefresh } from '../../../../shared/src/utils/jobCompensationVersion';
-import { countBoardCardsBelowFloor, countShowableBoardCards, hubCardFilter, isBoardCardShowable, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
+import { countBoardCardsBelowFloor, countShowableBoardCards, hubCardFilter, hubCardFilterWithOverrides, isBoardCardShowable, isLegacyUnscoredPlaceholder, isUnscoredPlaceholderCard, jobCardClosedAtMostOfficialSource } from '../../../../shared/src/utils/jobCardFilters';
 import { buildJobTreeNodes, computeJobTreeView } from '../../../../shared/src/nodes/jobsearch/buildJobTree';
 import {
   createPrefixedManualAiRunId,
@@ -700,12 +700,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // computeJobTreeView REMOVES non-matching cards and any branch with no matching
   // descendant (vs. just dimming) and reflows, composing with expand/collapse.
   const applyCardFilters = useCallback(({ sourceFilter: sf, scoreThreshold: st, showReviewCards: rc } = {}) => {
-    const base = hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards });
-    const filter = {
-      sourceFilter: sf !== undefined ? sf : base.sourceFilter,
-      scoreThreshold: st !== undefined ? st : base.scoreThreshold,
-      showReviewCards: rc !== undefined ? rc : base.showReviewCards,
-    };
+    const filter = hubCardFilterWithOverrides(
+      { sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards },
+      { sourceFilter: sf, scoreThreshold: st, showReviewCards: rc },
+    );
     setNodes((nodes) => {
       const next = computeJobTreeView(nodes, id, filter);
       logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'filter-changed' });

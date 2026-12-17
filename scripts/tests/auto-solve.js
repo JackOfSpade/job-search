@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bundleComponent, withDom } from './fixtures/practice-connector/mountComponent.js';
 import {
-  AUTO_SOLVE_HISTORY_LIMIT, AUTO_SOLVE_MAX_IDLE_PRESSES, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_REPEAT_WAIT_MS, AUTO_SOLVE_MAX_TIMED_WAIT_MS,
+  AUTO_SOLVE_HISTORY_LIMIT, AUTO_SOLVE_MAX_IDLE_PRESSES, AUTO_SOLVE_MAX_NO_PROGRESS, AUTO_SOLVE_MAX_REPEAT_WAIT_MS, AUTO_SOLVE_MAX_TIMED_WAIT_MS, AUTO_SOLVE_MAX_TIMED_RETRIES,
   AUTO_SOLVE_MAX_UNMEASURED_PRESSES,
   AUTO_SOLVE_REPEAT_WAIT_MS, autoSolveRepeatWaitMs, autoSolveAfterSolve, autoSolvePressHistory, autoSolveHasPendingWork, autoSolveLaneForSource, autoSolveNextAction,
 } from '../../shared/src/utils/autoSolvePolicy.js';
@@ -259,7 +259,7 @@ export default [
     },
   },
   {
-    name: 'auto-solve policy: a timed block waits, retries once, then skips; a wait past 60 minutes skips',
+    name: 'auto-solve policy: a timed block waits, retries up to four times, then skips; a wait past 60 minutes skips',
     run() {
       const wait = autoSolveNextAction(hardBlock('glassdoor', NOW + 15 * 60_000), null, NOW);
       assert.equal(wait.action, 'wait');
@@ -270,7 +270,24 @@ export default [
       assert.deepEqual(due, { action: 'solve', timedRetry: true });
       const after = autoSolveAfterSolve({ outcome: 'still-blocked', timedRetry: true });
       assert.equal(after.timedRetryUsed, true);
-      assert.equal(autoSolveNextAction(hardBlock('glassdoor', NOW + 60_000), after, NOW).action, 'skip', 'blocked again after its one retry: Skip');
+      assert.equal(after.timedRetries, 1);
+      assert.equal(autoSolveNextAction(hardBlock('glassdoor', NOW + 60_000), after, NOW).action, 'wait', 'blocked again after one retry: wait and retry again');
+      let chained = null;
+      for (let i = 1; i <= 4; i += 1) {
+        chained = autoSolveAfterSolve({ outcome: 'still-blocked', timedRetry: true, sourceState: chained });
+        assert.equal(chained.timedRetries, i);
+        if (i < 4) assert.equal(autoSolveNextAction(hardBlock('glassdoor', NOW + 60_000), chained, NOW).action, 'wait');
+      }
+      assert.deepEqual(autoSolveNextAction(hardBlock('glassdoor', NOW + 60_000), chained, NOW), { action: 'skip', reason: 'timed-retry-used' });
+      assert.equal(autoSolveNextAction(hardBlock('glassdoor', NOW + 60_000), { timedRetryUsed: true }, NOW).action, 'wait', 'a legacy record counts as one retry used');
+    },
+  },
+  {
+    name: 'auto-solve policy: the timed retry limit is four and captcha parking is unchanged',
+    run() {
+      assert.equal(AUTO_SOLVE_MAX_TIMED_RETRIES, 4);
+      const parked = autoSolveNextAction({ ...captcha('glassdoor'), action: 'login-platform' }, { timedRetries: 4, timedRetryUsed: true }, NOW);
+      assert.deepEqual(parked, { action: 'park', state: 'needs-you', reason: 'person-action' });
     },
   },
   {
@@ -427,7 +444,7 @@ export default [
     },
   },
   {
-    name: 'auto-solve driver: a timed block gets one retry, then Skip when it blocks again',
+    name: 'auto-solve driver: a timed block keeps waiting and retrying when it blocks again',
     run: () => withAutoSolve({
       warnings: () => [hardBlock('glassdoor', Date.now() + 400)],
       sourceIds: ['glassdoor'],
@@ -437,9 +454,10 @@ export default [
     }, async ({ hub, events }) => {
       await waitFor(() => state(hub, 'glassdoor') === 'waiting', 'waiting before the retry');
       assert.equal(events.solves.length, 0, 'nothing is pressed during the wait');
-      await waitFor(() => state(hub, 'glassdoor') === 'skipped', 'skipped after its one retry');
-      assert.equal(events.solves.length, 1, 'exactly one timed retry');
-      assert.deepEqual(events.skips, ['glassdoor']);
+      await waitFor(() => events.solves.length === 1, 'the first timed retry');
+      await waitFor(() => state(hub, 'glassdoor') === 'waiting', 'waiting again after the retry blocked again');
+      assert.equal(events.solves.length, 1, 'one retry so far; the new 15 minute wait is not pressed');
+      assert.deepEqual(events.skips, []);
     }),
   },
   {

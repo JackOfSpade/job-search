@@ -89,6 +89,10 @@ The historical shadow-measurement implementation and its runnable report tool we
 
 ## Session log
 
+### 2026-12-17 — résumé tech-stack placement; user-directed; not an improvement session; counter not reset
+
+The counter read 1 reviewable bundle of 5, with no recurring pattern and no generation gate, so no session was due. The owner directed one formatting change after their own edits of a saved résumé: any mention of the tech stack goes at the very end of its bullet as "(Tech stack: …)", on the parent bullet's own line when it has sub-bullets. Both résumé OUTPUT FORMAT texts (résumé-only and two-document; unbudgeted, `WRITE_VERIFY_BRIEF` unchanged) gain one sentence after the collaborator sentence, and the writer-prompt test pins it once per scope. Converter and shape rules hold nothing that forbids or strips a trailing parenthetical. No replay, panel or truth recall was run, so no quality effect is claimed; the next bundles are the measurement. Watch item "résumé bullet leading with its tech stack" is the related pattern.
+
 ### 2026-12-09 — improvement session; no collaborators in résumé bullets; two career-source fixes; a letter wording tried and not shipped; counter reset
 
 Run because the counter was at 5 of 5 and generation was refused. Coverage: all 19 bundles since the 2026-12-07 session, one model label, three builds; 4 are `rebuild` re-runs. 17 were résumé-only and 2 had letters (a third letter was removed as not needed). 5 résumés and both letters were edited; 4 of the 5 edited bundles carry notes. No truth errors.

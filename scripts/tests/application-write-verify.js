@@ -1079,6 +1079,9 @@ export default [
         assert.ok(writerPrompt.includes('A sub-bullet counts toward the bullet maximum in MEASURED RÉSUMÉ CAPACITY'), `writer prompt (${scope}) ties sub-bullets to the bullet maximum`);
         // 2026-12-09 improvement session: a résumé bullet names no collaborator; the letter still writes we.
         assert.ok(writerPrompt.includes('No bullet says who else worked on it (no "with another engineer", no "co-built").'), `writer prompt (${scope}) keeps collaborators out of résumé bullets`);
+        const techSentence = 'Any mention of the tech stack goes at the very end of its bullet as "(Tech stack: React, Next.js)", with the tools comma-separated, never mid-sentence and never leading a bullet; on a bullet that has sub-bullets it ends the parent bullet\'s own line.';
+        assert.equal(writerPrompt.split(techSentence).length - 1, 1, `writer prompt (${scope}) states the tech-stack placement rule once`);
+        assert.ok(writerPrompt.indexOf('no "co-built").') < writerPrompt.indexOf(techSentence) && writerPrompt.indexOf(techSentence) < writerPrompt.indexOf('A sub-bullet counts toward'), `writer prompt (${scope}) places the tech-stack rule between the collaborator and sub-bullet sentences`);
       }
       assert.ok(prompt.includes('up to 10 bullets') && prompt.includes('A sub-bullet counts as a bullet toward the maximum') && prompt.includes('about 150 characters of room'));
       // At most one Personal Projects entry, and only from unlinked projects.

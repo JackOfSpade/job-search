@@ -9,8 +9,9 @@
 // - The backend's recovery guidance `recommendation: 'skip'` presses Skip.
 // - `stalled: true` (opened listings, nothing recovered) stops and leaves the
 //   card for the person, without Skip.
-// - A timed block gets one retry per source after its wait, at most 60
-//   minutes; if it blocks again after that retry, Skip.
+// - A timed block gets up to four retries (AUTO_SOLVE_MAX_TIMED_RETRIES) per
+//   source, each after its wait of at most 60 minutes; if it still blocks
+//   after the fourth retry, Skip (owner, 2026-12-17).
 // - A pass that ends still blocked or failed waits (repeat-wait, doubling for
 //   each press in a row that made no progress, at most 15 minutes) and then
 //   presses Solve again. There is no total cap on presses while progress
@@ -38,6 +39,8 @@ import {
 import { jobSourceSiteKey } from './jobSourceSite.js';
 
 export const AUTO_SOLVE_MAX_TIMED_WAIT_MS = 60 * 60 * 1000;
+// Timed retries a source gets after its timed block waits, before Skip.
+export const AUTO_SOLVE_MAX_TIMED_RETRIES = 4;
 // Presses in a row that made no progress before the source is left for the person.
 export const AUTO_SOLVE_MAX_NO_PROGRESS = 3;
 // Presses in a row that could not start (busy, recovery not ready) before the
@@ -87,8 +90,11 @@ export function autoSolveNextAction(warning, sourceState = null, now = Date.now(
   }
   if (isTimedRetrySourceWarning(warning)) {
     const waitMs = hardBlockRetryWaitMs(warning, now);
-    if (state.timedRetryUsed) {
-      // Its one retry already ran and the source is blocked again.
+    // A legacy record with timedRetryUsed but no counter used one retry.
+    const timedRetries = Number.isFinite(Number(state.timedRetries)) && state.timedRetries !== undefined && state.timedRetries !== null
+      ? Number(state.timedRetries) : (state.timedRetryUsed ? 1 : 0);
+    if (timedRetries >= AUTO_SOLVE_MAX_TIMED_RETRIES) {
+      // Every retry already ran and the source is blocked again.
       return { action: 'skip', reason: 'timed-retry-used' };
     }
     if (waitMs > AUTO_SOLVE_MAX_TIMED_WAIT_MS) {
@@ -129,7 +135,13 @@ export function autoSolveAfterSolve({
   outcome, extra = {}, timedRetry = false, sourceState = null, now = Date.now(),
 } = {}) {
   const presses = (Number(sourceState?.presses) || 0) + 1;
-  const base = { presses, ...(timedRetry || sourceState?.timedRetryUsed ? { timedRetryUsed: true } : {}) };
+  const priorRetries = Number(sourceState?.timedRetries) || (sourceState?.timedRetryUsed ? 1 : 0);
+  const timedRetries = priorRetries + (timedRetry ? 1 : 0);
+  const base = {
+    presses,
+    ...(timedRetry || sourceState?.timedRetryUsed ? { timedRetryUsed: true } : {}),
+    ...(timedRetries > 0 ? { timedRetries } : {}),
+  };
   // A resolved press clears the warning, so the source is done. If the hub
   // still holds a gating warning for it, the press did not clear it: count it
   // toward the no-progress streak so it cannot loop with no wait.

@@ -352,7 +352,7 @@ export default [
     },
   },
   {
-    name: 'board hide below 70: the card floor reads the best score, exempts placeholders and applied cards, and sits under the slider',
+    name: 'board hide below 70: the card floor reads the best score, exempts placeholders but not applied cards, and sits under the slider',
     run() {
       const filter = hubCardFilter({ scoreThreshold: 3 });
       assert.equal(filter.cardFloor, 70);
@@ -368,11 +368,11 @@ export default [
       assert.equal(boardCardFloorScore({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 } }), 66);
       // Another member's higher score still does.
       assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 82, officialRescore: { previousScore: 70 } }, filter), true);
-      assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 }, localApplication: { id: 'a2' } }, filter), true);
-      // Exempt: an unscored placeholder (fallback 50), a legacy placeholder, a card with an application, a card with no score.
+      assert.equal(isJobCardVisible({ matchScore: 66, boardBestScore: 70, officialRescore: { previousScore: 70 }, localApplication: { id: 'a2' } }, filter), false);
+      // Exempt: an unscored placeholder (fallback 50), a legacy placeholder, a card with no score. A card holding an application is held to the floor too.
       assert.equal(isJobCardVisible({ matchScore: 50, scoreStatus: 'unscored:format' }, filter), true);
       assert.equal(isJobCardVisible({ matchScore: 50, reasoning: 'Unable to score' }, filter), true);
-      assert.equal(isJobCardVisible({ matchScore: 40, localApplication: { id: 'a1' } }, filter), true);
+      assert.equal(isJobCardVisible({ matchScore: 40, localApplication: { id: 'a1' } }, filter), false);
       assert.equal(isJobCardVisible({ matchScore: null }, hubCardFilter({ scoreThreshold: 0 })), true);
       // The slider still works above the floor; a capped card below 70 is hidden (owner decision H1 open).
       assert.equal(isJobCardVisible({ matchScore: 75 }, hubCardFilter({ scoreThreshold: 80 })), false);
@@ -392,7 +392,7 @@ export default [
       const visible = (hub, list) => list.map(card => isJobCardVisible(card, hubCardFilter(hub)));
       const restarted = JSON.parse(JSON.stringify({ board, cards }));
       assert.deepEqual(visible(restarted.board, restarted.cards), visible(board, cards));
-      assert.deepEqual(visible(board, cards), [true, false, true, true, true, false]);
+      assert.deepEqual(visible(board, cards), [true, false, true, true, false, false]);
     },
   },
   {
