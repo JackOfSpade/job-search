@@ -58,7 +58,7 @@ export function hubHasAcceptedInitialDrop(hub) {
 //   • canonicalLocation — inferred FROM the profile whenever preferredLocation
 //     is blank.
 // Deliberately NOT cleared: jobPreferences, preferredLocation,
-// searchLocation, remoteResidences, initialLookbackDays, collectionLimits,
+// searchLocation, initialLookbackDays, collectionLimits,
 // enabledSourceIds — the search settings the user is keeping when they swap
 // career files. The lookback is ignored once successful scan history exists.
 export function buildJobHubCareerClearPatch({ jobAnalysisClearedAt = null, jobAnalysisClearedRunId = null } = {}) {

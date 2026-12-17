@@ -26,7 +26,10 @@ export function isJobModuleLinkNode(node) {
 // What a Job Board needs to know about a Job Search to judge its listings and
 // label it. Copied onto the box, never the search's results or career text.
 export const JOB_SEARCH_LINK_FIELDS = Object.freeze([
-  'preferredLocation', 'canonicalLocation', 'searchLocation', 'locationSnapshot', 'remoteResidences',
+  'preferredLocation', 'canonicalLocation', 'searchLocation', 'locationSnapshot',
+  // Legacy: saved Searches may still hold remote residences, which the Board
+  // fingerprint folds in. Copied verbatim so linked-box fingerprints stay equal.
+  'remoteResidences',
   'resolvedRoles', 'pinnedTitles', 'jobPreferences', 'searchBriefPlan', 'careerSnapshotId',
 ]);
 

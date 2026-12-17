@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { isJobCardVisible, hubCardFilter, hubCardFilterWithOverrides } from '../../shared/src/utils/jobCardFilters.js';
 import fs from 'node:fs';
 import {
   BOARD_STAGES, boardStageCards, compensationRowsFromCards, taxonomyRowsFromCards, rebuildRowFromCard,
   stageCardSnapshot, stageCardUnchanged, COMPENSATION_FIELDS, LISTING_FIELDS, compensationPatch, listingPatch, listingChangedGrouping,
-  listingChangedSalaryInputs, finalSourceCountsOf,
+  listingChangedSalaryInputs, finalSourceCountsOf, finalCountryCountsOf,
 } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
 import { beginOfficialPostingPreparation, boardClaimBlockingGeneration, getOfficialPostingPreparation } from '../../shared/src/utils/officialPostingPreparation.js';
 import { isBoardCombineManualAiRunId, isBoardIndependentManualAiRunId, BOARD_STAGE_RUN_PREFIX } from '../../shared/src/utils/jobBoardCareerOverride.js';
@@ -24,12 +25,13 @@ export default [
     name: 'salary rerun rebuilds Combine’s rows from cards plus the origin Search’s salary context',
     run: () => {
       const cards = [card('a', { compensationAssessment: { status: 'competitive' }, compensationCareerSnapshotId: 'x' }), card('b', { sourceJobKey: 'gone' })];
-      const modules = [{ id: 'search-1', remoteResidences: { canada: { country: 'Canada' } }, searchCountryCode: 'CA',
+      const modules = [{ id: 'search-1', remoteResidences: { canada: { country: 'Canada' } }, // an old saved module may still carry it; it must be ignored
+        searchCountryCode: 'CA',
         scoredJobs: [{ sourceJobKey: 'key-a', compensationContext: { seniority: 'senior' } }] }];
       const { rows, matched } = compensationRowsFromCards(cards, modules);
       assert.equal(matched, 1);
       assert.deepEqual(rows[0].compensationContext, { seniority: 'senior' });
-      assert.deepEqual(rows[0].compensationRemoteResidences, { canada: { country: 'Canada' } });
+      assert.equal(Object.hasOwn(rows[0], 'compensationRemoteResidences'), false, 'residences are no longer sent to the pay check');
       assert.equal(rows[0].compensationSearchCountry, 'CA', 'the origin Search’s country reaches a salary rerun as it reaches Combine');
       assert.equal(rows[0].compensationAssessment, undefined, 'the old answer is never sent back as input');
       assert.equal(rows[1].compensationContext, undefined, 'a card without a source row still gets researched from its own fields');
@@ -132,6 +134,27 @@ export default [
       for (const stage of Object.keys(BOARD_STAGES)) assert.ok(board.includes(`${stage}: run`), `stage ${stage} is wired`);
       assert.ok(board.includes('salaryMethodVersion: JOB_COMPENSATION_METHOD_VERSION } : null'), 'salary rerun clears the outdated marker');
       assert.ok(board.includes('!cards[index]?.data?.localApplication'), 'listing reruns never remove application cards');
+    },
+  },
+  {
+    name: 'country filter: counts only tagged rows and hides untagged jobs only while active',
+    run: () => {
+      const rows = [{ searchCountry: 'US' }, { searchCountry: 'US' }, { searchCountry: 'CA' }, {}, { searchCountry: null }];
+      assert.deepEqual(finalCountryCountsOf(rows), { US: 2, CA: 1 });
+      assert.deepEqual(finalCountryCountsOf([{}, { source: 'indeed' }]), {});
+      const us = { source: 'indeed', matchScore: 90, searchCountry: 'US' };
+      const ca = { source: 'indeed', matchScore: 90, searchCountry: 'CA' };
+      const untagged = { source: 'indeed', matchScore: 90 };
+      assert.equal(isJobCardVisible(untagged, {}), true);
+      assert.equal(isJobCardVisible(untagged, { countryFilter: null }), true);
+      assert.equal(isJobCardVisible(untagged, { countryFilter: 'US' }), false);
+      assert.equal(isJobCardVisible(us, { countryFilter: 'US' }), true);
+      assert.equal(isJobCardVisible(ca, { countryFilter: 'US' }), false);
+      assert.equal(isJobCardVisible(us, { countryFilter: 'US', sourceFilter: 'linkedin' }), false);
+      assert.equal(hubCardFilter({ countryFilter: 'CA' }).countryFilter, 'CA');
+      assert.equal(hubCardFilter({}).countryFilter, null);
+      assert.equal(hubCardFilterWithOverrides({ countryFilter: 'CA' }, { countryFilter: null }).countryFilter, null);
+      assert.equal(hubCardFilterWithOverrides({ countryFilter: 'CA' }, {}).countryFilter, 'CA');
     },
   },
 ];

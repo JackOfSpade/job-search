@@ -104,7 +104,6 @@ const JOB_SEARCH_UNDOABLE_SETTING_FIELDS = [
   'jobPreferences',
   'searchLocation',
   'preferredLocation',
-  'remoteResidences',
   'collectionLimits',
   'enabledSourceIds',
   'initialLookbackDays',

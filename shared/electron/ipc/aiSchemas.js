@@ -688,7 +688,7 @@ export const JOB_PREFERENCE_PLAN_SCHEMA = {
     settingConflicts: {
       type: 'array',
       maxItems: 6,
-      description: 'Preferences prose that restates search behavior governed by a structured control or automatic policy, so the user can fix the preferences before settings freeze. Empty array is the normal, expected case — only report a genuine restatement of one of the five listed behaviors, never a false positive (see the boundary rules in the prompt).',
+      description: 'Preferences prose that restates search behavior governed by a structured control or automatic policy, so the user can fix the preferences before settings freeze. Empty array is the normal, expected case — only report a genuine restatement of one of the four listed behaviors, never a false positive (see the boundary rules in the prompt).',
       items: {
         type: 'object',
         required: ['wrote', 'setting', 'resolution'],
@@ -696,8 +696,8 @@ export const JOB_PREFERENCE_PLAN_SCHEMA = {
           wrote: { type: 'string', description: 'Short verbatim (or near-verbatim) quote of the offending preferences text.' },
           setting: {
             type: 'string',
-            enum: ['searchLocation', 'remoteResidences', 'searchWindow', 'collectionLimits', 'enabledSourceIds'],
-            description: 'Which structured or automatic behavior actually governs this: searchLocation = the structured Search location box; remoteResidences = Remote salary residences; searchWindow = the first-scan Look back control, then the automatic prior-successful-scan-through-now window; collectionLimits = Jobs/platform or Browser pages/search (result-volume/depth bounds); enabledSourceIds = the Job platforms checkboxes.',
+            enum: ['searchLocation', 'searchWindow', 'collectionLimits', 'enabledSourceIds'],
+            description: 'Which structured or automatic behavior actually governs this: searchLocation = the structured Search location box; searchWindow = the first-scan Look back control, then the automatic prior-successful-scan-through-now window; collectionLimits = Jobs/platform or Browser pages/search (result-volume/depth bounds); enabledSourceIds = the Job platforms checkboxes.',
           },
           resolution: { type: 'string', description: 'One sentence telling the user what to do instead, e.g. "Set Search location to Toronto instead of writing it in the preferences."' },
         },

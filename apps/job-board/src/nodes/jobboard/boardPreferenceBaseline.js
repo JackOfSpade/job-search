@@ -13,7 +13,7 @@ import { keepShownTaxonomy } from './carryBoardView.js';
 
 /** What a restore puts back on the Board besides its cards (from the Board's data at the time). */
 export const BOARD_PREFERENCE_BASELINE_FIELDS = Object.freeze([
-  'moduleCount', 'scoreThreshold', 'sourceFilter', 'jobTaxonomy', 'mergeStats',
+  'moduleCount', 'scoreThreshold', 'sourceFilter', 'countryFilter', 'jobTaxonomy', 'mergeStats',
   'combineSignature', 'combineCardsSignature', 'combineSourceRuns', 'reserveJobCount', 'reserveSignature', 'reserveUnreadable',
   'researchRemovedLookups', 'salaryCareerSnapshotId', 'salaryMethodVersion',
 ]);

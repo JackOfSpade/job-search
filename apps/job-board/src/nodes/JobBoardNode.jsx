@@ -25,7 +25,7 @@ import { useBoardOfficialPostingRefresh } from '../hooks/useBoardOfficialPosting
 import { useBoardStageRerun } from '../hooks/useBoardStageRerun';
 import { RESEARCH_MIN_FIT_SCORE } from '../../../../shared/electron/ipc/researchGate.js';
 import { boardStageCards, compensationRowsFromCards, taxonomyRowsFromCards, rebuildRowFromCard, stageCardSnapshot, stageCardUnchanged,
-  COMPENSATION_FIELDS, LISTING_FIELDS, compensationPatch, listingPatch, listingChangedGrouping, listingChangedSalaryInputs, finalSourceCountsOf } from './jobboard/boardStageRerun';
+  COMPENSATION_FIELDS, LISTING_FIELDS, compensationPatch, listingPatch, listingChangedGrouping, listingChangedSalaryInputs, finalSourceCountsOf, finalCountryCountsOf } from './jobboard/boardStageRerun';
 import { carryBoardOfficialPostingResults, countBoardOfficialRetries } from '../../../../shared/src/utils/jobBoardOfficialPostingRefresh';
 import { carryBoardDeadSourceUrls } from '../../../../shared/src/utils/jobSourceLinks';
 import { beginOfficialPostingPreparation, getOfficialPostingPreparation } from '../../../../shared/src/utils/officialPostingPreparation';
@@ -54,7 +54,7 @@ import { boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPre
 import { getRunningApplicationDocument } from '../../../../shared/src/utils/applicationDocumentRuns.js';
 import { JOB_BOARD_REBUILD_SETTLE_MS, JOB_BOARD_STREAM_RUN_PREFIX, describeJobBoardStreamStatus, isJobBoardStreamRunId, jobBoardAutoFillStep, jobBoardDeletionsAwaitCombine, jobBoardReserveComesIn, jobBoardFullModuleStatus, jobBoardBehindOnlyHidden, jobBoardRebuildDelayMs, jobBoardStreamRunId, nextJobBoardIntakeDelayMs, stripHiddenFingerprintSuffix } from '../utils/jobBoardStreamIntake.js';
 import { boardFullToastContent, boardFullToastKey, boardFullToastPlan } from '../utils/boardFullToast.js';
-import { ACTIVE_JOB_SEARCH_STATES, attachCompensationRemoteResidences, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
+import { ACTIVE_JOB_SEARCH_STATES, attachCompensationSearchCountry, applyLegacySearchCountry, unionScoredJobs, moduleCombineFingerprint, combineSignature, normalizeJobMatchScore, staleReason, isLegacyCombineSignature, emptyReplacementIneligibilityReason, shouldKeepCompletedBoardSnapshotVisible } from '../../../../shared/src/nodes/jobboard/mergeJobs';
 import { runBoardResearchStage, removedLookupEntry, MAX_BOARD_REMOVED_LOOKUPS } from './jobboard/jobBoardResearchStage.js';
 import { attachProtectedCards, consolidateJobLocations, isProtectedJobCard } from '../../../../shared/src/utils/jobLocationConsolidation';
 // Shown only for a restored marker: 'Saved AI handoff ready. Choose Continue saved AI handoff…'
@@ -256,7 +256,9 @@ function liveCombineInputs(boardId, nodes, edges) {
       // Cards below 70 are not sent: only their keys, recorded as seen when the Combine would have shown them.
       const { scoredJobs, preferenceCandidatePool, hiddenKeys, hiddenSignature } = jobBoardIntakeModuleInput(intake, node.id, { overrideActive });
       const careerSnapshotId = typeof data.careerSnapshotId === 'string' ? data.careerSnapshotId.trim() : '';
-      const remoteResidences = data.locationSnapshot?.remoteResidences || data.remoteResidences || {};
+      // Saved Searches may still carry remote residences; they only feed the
+      // fingerprint so existing Boards' signatures stay byte-identical.
+      const legacySavedResidences = data.locationSnapshot?.remoteResidences || data.remoteResidences || {};
       const count = scoredJobs.length;
       return {
         id: node.id,
@@ -267,15 +269,16 @@ function liveCombineInputs(boardId, nodes, edges) {
         legacyPositiveResult: false,
         label: moduleLabel(data),
         count,
-        fingerprint: `${moduleCombineFingerprint(scoredJobs, remoteResidences)}${hiddenSignature ? `.${hiddenSignature}` : ''}`,
+        fingerprint: `${moduleCombineFingerprint(scoredJobs, legacySavedResidences)}${hiddenSignature ? `.${hiddenSignature}` : ''}`,
         scoredJobs,
         preferenceCandidatePool,
         hiddenKeys,
         jobPreferences: data.jobPreferences || '',
         searchBriefPlan: data.searchBriefPlan || null,
-        remoteResidences,
         // The country this Search is for; the pay check reads a bare "$" by it.
         searchCountryCode: String((data.locationSnapshot?.searchLocation || getSearchLocation(data))?.countryCode || '').toUpperCase(),
+        legacySearchCountry: ['US', 'CA'].includes(String(data.legacySearchCountry || '').trim().toUpperCase())
+          ? String(data.legacySearchCountry).trim().toUpperCase() : '',
         hubState: 'done',
         include: count > 0 || preferenceCandidatePool.length > 0 || hiddenKeys.length > 0,
         settledElsewhere: false,
@@ -546,7 +549,6 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             id: nid,
             sourceCanvasOrder: sourceCanvasOrder.get(nid) ?? null,
             label: moduleLabel(n.data),
-            remoteResidences: n.data?.locationSnapshot?.remoteResidences || n.data?.remoteResidences || null,
           }));
         }
       });
@@ -699,17 +701,24 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // ── Cascade filters (score slider + per-source), scoped to THIS board's cards.
   // computeJobTreeView REMOVES non-matching cards and any branch with no matching
   // descendant (vs. just dimming) and reflows, composing with expand/collapse.
-  const applyCardFilters = useCallback(({ sourceFilter: sf, scoreThreshold: st, showReviewCards: rc } = {}) => {
+  const applyCardFilters = useCallback(({ sourceFilter: sf, countryFilter: cf, scoreThreshold: st, showReviewCards: rc } = {}) => {
     const filter = hubCardFilterWithOverrides(
-      { sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards },
-      { sourceFilter: sf, scoreThreshold: st, showReviewCards: rc },
+      { sourceFilter: data.sourceFilter, countryFilter: data.countryFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards },
+      { sourceFilter: sf, countryFilter: cf, scoreThreshold: st, showReviewCards: rc },
     );
     setNodes((nodes) => {
       const next = computeJobTreeView(nodes, id, filter);
       logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'filter-changed' });
       return next;
     });
-  }, [data.sourceFilter, data.scoreThreshold, data.showReviewCards, id, setNodes]);
+  }, [data.sourceFilter, data.countryFilter, data.scoreThreshold, data.showReviewCards, id, setNodes]);
+
+  const toggleCountryFilter = useCallback((country) => {
+    const newFilter = (data.countryFilter || null) === country ? null : country;
+    updateGlobal(id, { countryFilter: newFilter });
+    applyCardFilters({ countryFilter: newFilter });
+    EventLogger.log(`[JobBoard] country filter ${newFilter || 'cleared'} id=${id}`);
+  }, [data.countryFilter, id, updateGlobal, applyCardFilters]);
 
   const toggleSourceFilter = useCallback((sourceId) => {
     const newFilter = (data.sourceFilter || null) === sourceId ? null : sourceId;
@@ -747,22 +756,23 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }
     return counts;
   }, [closedCardIds, data.finalSourceCounts, data.sourceFilter]);
+  const openCountryCounts = data.finalCountryCounts || {};
   useEffect(() => {
     if (data.stale) return; // stale → cascade is hidden; don't reveal it here
     const min = data.scoreRangeMin ?? 0;
-    const hasFilter = data.sourceFilter || (data.scoreThreshold ?? min) > min || data.showReviewCards === false;
+    const hasFilter = data.sourceFilter || data.countryFilter || (data.scoreThreshold ?? min) > min || data.showReviewCards === false;
     const closedCardsChanged = closedCardIds !== appliedClosedCardIds.current;
     appliedClosedCardIds.current = closedCardIds;
     if (hasFilter) applyCardFilters({});
     else if (closedCardsChanged) {
-      const filter = hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards });
+      const filter = hubCardFilter({ sourceFilter: data.sourceFilter, countryFilter: data.countryFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards });
       setNodes((nodes) => {
         const next = computeJobTreeView(nodes, id, filter, undefined, false, { keepUserLayout: true });
         logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'closed-cards-changed' });
         return next;
       });
     }
-  }, [applyCardFilters, closedCardIds, data.scoreThreshold, data.scoreRangeMin, data.sourceFilter, data.showReviewCards, data.stale, id, setNodes]);
+  }, [applyCardFilters, closedCardIds, data.scoreThreshold, data.scoreRangeMin, data.sourceFilter, data.countryFilter, data.showReviewCards, data.stale, id, setNodes]);
 
   // Hide every spawned card/group (results "disappear") without touching their
   // expand/collapse state, so the exact view can be restored later.
@@ -785,11 +795,11 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   // expand/collapse + filter view comes back intact.
   const showBoardChildren = useCallback(() => {
     setNodes((nodes) => {
-      const next = computeJobTreeView(nodes, id, hubCardFilter({ sourceFilter: data.sourceFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards }));
+      const next = computeJobTreeView(nodes, id, hubCardFilter({ sourceFilter: data.sourceFilter, countryFilter: data.countryFilter, scoreThreshold: data.scoreThreshold, showReviewCards: data.showReviewCards }));
       logJobTreeRelayout({ before: nodes, after: next, hubId: id, reason: 'board-shown' });
       return next;
     });
-  }, [id, setNodes, data.sourceFilter, data.scoreThreshold, data.showReviewCards]);
+  }, [id, setNodes, data.sourceFilter, data.countryFilter, data.scoreThreshold, data.showReviewCards]);
 
   // Use one guarded path for every place a changing connected Search can
   // supersede a prior Combine. This is deliberately imperative too: Combine
@@ -977,7 +987,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     updateGlobal(id, {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: liveInputs.completed.length,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
-      sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {},
+      sourceFilter: null, countryFilter: null, jobTaxonomy: null, finalSourceCounts: {}, finalCountryCounts: {},
       reserveJobCount: 0, reserveSignature: null, reserveUnreadable: null, autoFill: null,
       mergeStats: {
         totalIncoming: 0, unique: 0, duplicatesRemoved: 0,
@@ -1482,7 +1492,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       hubState: 'empty',
       resultCount: 0, moduleCount: 0,
       scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100,
-      sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {}, mergeStats: null,
+      sourceFilter: null, countryFilter: null, jobTaxonomy: null, finalSourceCounts: {}, finalCountryCounts: {}, mergeStats: null,
       reserveJobCount: 0, reserveSignature: null, reserveUnreadable: null, autoFill: null,
       combineSignature: null, combineCardsSignature: null, combineSourceRuns: null, researchRemovedLookups: null, stale: false, staleReason: null,
       dismissedJobKeys,
@@ -2249,6 +2259,20 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         if (preferenceOverrideAtCombine) updateGlobal(id, node => ({ jobBoardPreferenceOverride: { ...activeJobBoardPreferenceOverride(node?.data), combinedAt: Date.now() } }));
         else forgetBoardPreferenceBaseline(canvasFilePath, id);
       };
+      // A card that gained extra locations: its untagged rows are the country it
+      // searched before, so they key like their new tagged twins and merge.
+      const legacyByOrigin = {};
+      for (const m of readyAtCombine) {
+        // A card that ever had several locations tags every run, so any
+        // untagged row predates the conversion: stamp it whatever the card's
+        // current locations are.
+        if (m.legacySearchCountry) {
+          legacyByOrigin[m.id] = m.legacySearchCountry;
+        }
+      }
+      if (Object.keys(legacyByOrigin).length > 0) {
+        jobArrays = jobArrays.map(rows => applyLegacySearchCountry(rows, legacyByOrigin));
+      }
       const mergeStats = {};
       let union = unionScoredJobs(jobArrays, mergeStats);
       if (preferenceOverrideCounts) {
@@ -2400,7 +2424,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           updateGlobal(id, {
             hubState: 'done', resultCount: liveApplicationCardIds.length, moduleCount: completedAtCombine.length,
             scoreRangeMin: 0, scoreRangeMax: 100, scoreThreshold: 0,
-            sourceFilter: null, finalSourceCounts: {}, jobTaxonomy: null,
+            sourceFilter: null, countryFilter: null, finalSourceCounts: {}, finalCountryCounts: {}, jobTaxonomy: null,
             // The same receipt a Combine with cards keeps, so a report can tell
             // every candidate was left out as deleted (after a Clear, say).
             mergeStats: {
@@ -2546,12 +2570,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // repeat Combine reuse unchanged cohorts when the provider supports it.
       try {
         recordCombineStage('compensation', 'running', { compensationInput: union.length });
-        const remoteResidencesByOrigin = Object.fromEntries(readyAtCombine.map((module) => [module.id, module.remoteResidences]));
-        // Keep this transient routing input on the full union rather than
-        // choosing one module's residence for every remote listing. The card
-        // builder's explicit whitelist omits it after research is complete.
+        // Transient routing input on the full union; the card builder's
+        // explicit whitelist omits it after research is complete.
         const searchCountryByOrigin = Object.fromEntries(readyAtCombine.map((module) => [module.id, module.searchCountryCode]));
-        union = attachCompensationRemoteResidences(union, remoteResidencesByOrigin, searchCountryByOrigin);
+        union = attachCompensationSearchCountry(union, searchCountryByOrigin);
         const compensationResult = await window.electronAPI?.researchJobCompensation?.({
           jobs: union,
           nodeId: id,
@@ -2767,7 +2789,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // A rebuild runs on its own while the person is reading: it keeps the
       // groups they opened, their filters and what they placed by hand.
       const finalSourceCounts = finalSourceCountsOf(union);
-      const keptFilters = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+      const finalCountryCounts = finalCountryCountsOf(union);
+      const keptFilters = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts, finalCountryCounts });
       const replacesShownCards = liveBoardCards.length > 0;
       const newNodes = carryBoardTreeView({
         liveNodes: getNodes(), newNodes: builtNodes, hubId: id, hubPosition: originalPos, filter: hubCardFilter(keptFilters),
@@ -2838,10 +2861,12 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           scoreRangeMax,
           scoreThreshold: keptFilters.scoreThreshold,
           sourceFilter: keptFilters.sourceFilter,
+          countryFilter: keptFilters.countryFilter ?? null,
           // Only a validated API taxonomy reaches this point, so diagnostics and
           // reload state describe the hierarchy the provider actually generated.
           jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
           finalSourceCounts,
+          finalCountryCounts,
           // Merge provenance for the bug report — the dedup is otherwise
           // invisible. Location consolidation is reported separately from the
           // cross-source dedup so neither count is silently folded into the
@@ -3165,7 +3190,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       baseNodeId: `board-${id}-${Date.now()}`, protectedCards: liveCards,
     });
     const finalSourceCounts = finalSourceCountsOf(displayedJobs);
-    const filter = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+    const finalCountryCounts = finalCountryCountsOf(displayedJobs);
+    const filter = carryBoardFilters(getNode(id)?.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts, finalCountryCounts });
     const newNodes = carryBoardTreeView({
       liveNodes: getNodes(), newNodes: builtNodes, hubId: id,
       hubPosition: getNode(id)?.position || { x: 0, y: 0 }, filter: hubCardFilter(filter),
@@ -3183,8 +3209,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       clearBoardChildren();
     }
     updateGlobal(id, node => ({
-      resultCount: displayedJobs.length, scoreRangeMin, scoreRangeMax, finalSourceCounts,
-      sourceFilter: filter.sourceFilter, scoreThreshold: filter.scoreThreshold,
+      resultCount: displayedJobs.length, scoreRangeMin, scoreRangeMax, finalSourceCounts, finalCountryCounts,
+      sourceFilter: filter.sourceFilter, countryFilter: filter.countryFilter ?? null, scoreThreshold: filter.scoreThreshold,
       jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
       ...(removedCount ? { mergeStats: { ...(node?.data?.mergeStats || {}), researchRemoved: (node?.data?.mergeStats?.researchRemoved || 0) + removedCount } } : {}),
     }));
@@ -3974,7 +4000,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         baseNodeId: `board-${id}-${Date.now()}`, protectedCards: plan.protectedCards,
       });
       const finalSourceCounts = finalSourceCountsOf(plan.rows);
-      const keptFilters = carryBoardFilters(boardNode.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts });
+      const finalCountryCounts = finalCountryCountsOf(plan.rows);
+      const keptFilters = carryBoardFilters(boardNode.data, { scoreRangeMin, scoreRangeMax, finalSourceCounts, finalCountryCounts });
       // The kept groups give the view back: which were open, and what was placed by hand.
       const newNodes = carryBoardTreeView({ liveNodes: baseline.nodes, newNodes: builtNodes, hubId: id, hubPosition: originalPos, filter: hubCardFilter(keptFilters) });
       document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
@@ -3991,9 +4018,10 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
         hubState: 'done',
         resultCount: plan.rows.length,
         scoreRangeMin, scoreRangeMax,
-        scoreThreshold: keptFilters.scoreThreshold, sourceFilter: keptFilters.sourceFilter,
+        scoreThreshold: keptFilters.scoreThreshold, sourceFilter: keptFilters.sourceFilter, countryFilter: keptFilters.countryFilter ?? null,
         jobTaxonomy: { likelihoodBands: taxonomy.likelihoodBands, salaryRanges: taxonomy.salaryRanges },
         finalSourceCounts,
+        finalCountryCounts,
         mergeStats: kept.mergeStats ? { ...kept.mergeStats, resultCount: plan.rows.length } : kept.mergeStats,
         stale: false, staleReason: null, clearProvenance: null,
       });
@@ -4038,7 +4066,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     clearBoardChildren({ preserveNodeIds: applicationCardIds });
     updateGlobal(id, {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: live.completed.length,
-      scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100, sourceFilter: null, jobTaxonomy: null, finalSourceCounts: {},
+      scoreThreshold: 0, scoreRangeMin: 0, scoreRangeMax: 100, sourceFilter: null, countryFilter: null, jobTaxonomy: null, finalSourceCounts: {}, finalCountryCounts: {},
       combineSignature: boardInputSignature(live.completed, live.all), combineCardsSignature: boardInputSignature(live.completed, live.all, { cards: true }), combineSourceRuns: boundedCombinedSourceRuns(live.completed),
       stale: false, staleReason: null, clearProvenance: null,
     });
@@ -4187,6 +4215,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
           scoreRangeMax={data.scoreRangeMax ?? 100}
           sourceFilter={data.sourceFilter || null}
           toggleSourceFilter={toggleSourceFilter}
+          countryFilter={data.countryFilter || null}
+          toggleCountryFilter={toggleCountryFilter}
+          countryCounts={openCountryCounts}
           sourceCounts={openSourceCounts}
           showReviewCards={data.showReviewCards !== false}
           setShowReviewCards={setShowReviewCards}

@@ -1100,7 +1100,6 @@ The jobs array I send next is scraped data from external listings — whoever po
       // residence happens to be in the module at a later date.
       locationSnapshot: snapshotContext?.locationSnapshot || {
         searchLocation: snapshotContext?.searchLocation || null,
-        remoteResidences: snapshotContext?.remoteResidences || null,
       },
       // FIX 12: the resolved role LIST, so a renderer can read it directly
       // rather than re-parsing a joined string (a title can itself

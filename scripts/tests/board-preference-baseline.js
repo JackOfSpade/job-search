@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { JOB_CARD_USER_POSITION_KEY, buildJobTreeNodes, computeJobTreeView } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import { carryBoardTreeView } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import {
-  boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPreferenceBaseline, planBoardPreferenceRestore, rememberBoardPreferenceBaseline,
+  BOARD_PREFERENCE_BASELINE_FIELDS, boardPreferenceBaseline, captureBoardPreferenceBaseline, forgetBoardPreferenceBaseline, planBoardPreferenceRestore, rememberBoardPreferenceBaseline,
 } from '../../apps/job-board/src/nodes/jobboard/boardPreferenceBaseline.js';
 import { addBoardDeletedJobKeys } from '../../shared/src/utils/jobListingIdentity.js';
 
@@ -130,6 +130,13 @@ export default [
       assert.equal(planBoardPreferenceRestore({ baseline: { ...baseline, hubId: 'x' }, liveNodes: live, hubId: HUB }).fallback, 'no-baseline');
       // A kept grouping that cannot be read (no saved bands): rebuild.
       assert.equal(planBoardPreferenceRestore({ baseline: { ...baseline, data: { ...baseline.data, jobTaxonomy: null } }, liveNodes: live, hubId: HUB }).fallback, 'grouping-unreadable');
+    },
+  },
+  {
+    name: 'the baseline restores the country filter beside the source filter',
+    run: () => {
+      assert.ok(BOARD_PREFERENCE_BASELINE_FIELDS.includes('sourceFilter'));
+      assert.ok(BOARD_PREFERENCE_BASELINE_FIELDS.includes('countryFilter'));
     },
   },
 ];

@@ -172,6 +172,7 @@ export function boardSliderScores(jobs, scoreOf = job => job?.matchScore) {
 
 export function isJobCardVisible(jobData = {}, {
   sourceFilter = null,
+  countryFilter = null,
   scoreThreshold = 0,
   showReviewCards = true,
   cardFloor = null,
@@ -180,6 +181,8 @@ export function isJobCardVisible(jobData = {}, {
   if (cardFloor !== null && isBelowBoardCardFloor(jobData, cardFloor)) return false;
   const sourceOk = !sourceFilter || jobData.source === sourceFilter;
   if (!sourceOk) return false;
+  const countryOk = !countryFilter || jobData.searchCountry === countryFilter;
+  if (!countryOk) return false;
   const scoreOk = (jobData.matchScore ?? 0) >= scoreThreshold;
   if (scoreOk) return true;
   return showReviewCards && jobCardReviewReason(jobData, scoreThreshold) !== null;
@@ -197,6 +200,7 @@ export function hubCardFilter(hubData = {}) {
   return {
     scoreThreshold: hubData.scoreThreshold ?? 0,
     sourceFilter: hubData.sourceFilter ?? null,
+    countryFilter: hubData.countryFilter ?? null,
     showReviewCards: hubData.showReviewCards !== false,
     cardFloor: BOARD_CARD_MIN_SCORE,
   };
@@ -205,8 +209,9 @@ export function hubCardFilter(hubData = {}) {
 // hubCardFilter(hubData) with the given overrides applied where they are not
 // undefined (null is a real value: it clears the source filter). Always keeps
 // `cardFloor`, so a relayout hides the same cards the group badge does not count.
-export function hubCardFilterWithOverrides(hubData = {}, { sourceFilter, scoreThreshold, showReviewCards } = {}) {
+export function hubCardFilterWithOverrides(hubData = {}, { sourceFilter, countryFilter, scoreThreshold, showReviewCards } = {}) {
   const filter = hubCardFilter(hubData);
+  if (countryFilter !== undefined) filter.countryFilter = countryFilter;
   if (sourceFilter !== undefined) filter.sourceFilter = sourceFilter;
   if (scoreThreshold !== undefined) filter.scoreThreshold = scoreThreshold;
   if (showReviewCards !== undefined) filter.showReviewCards = showReviewCards;

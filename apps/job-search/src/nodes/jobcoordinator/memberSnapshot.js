@@ -8,6 +8,7 @@ import { ACTIVE_JOB_SOURCES } from '../../../../../shared/src/utils/constants.js
 import { normalizeJobCollectionLimits } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { getRunnableJobSourceIds, normalizeEnabledJobSourceIds } from '../../../../../shared/src/utils/jobPlatformSelection.js';
 import { getSearchLocation, locationToLegacyText } from '../../../../../shared/src/utils/jobSearchLocations.js';
+import { multiLocationSearchCountry } from '../../../../../shared/src/utils/jobSearchPasses.js';
 import {
   coverageSourceIdsForLocation,
   resolveJobSearchSourceWindows,
@@ -75,7 +76,7 @@ export function memberSearchWindows({ memberId, data, now = new Date(), sourceId
  * per-member coverage commit needs (the member's own location key and read
  * context); it is saved beside the snapshot but never sent to the search.
  */
-export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, now = new Date(), sourceIds = null }) {
+export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, now = new Date(), sourceIds = null, multiLocation = false }) {
   const settings = memberRunSettings(data);
   // The platforms this member is due for after the 24-hour cooldown; a fresh
   // one is out of its windows, its run and its coverage commit.
@@ -99,6 +100,7 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
     sourceSearchWindows: windows.sourceWindows,
     lastCompletedRunAt: windows.runAnchor?.timestamp ?? null,
     profileFingerprint: normalizeResumeProfileFingerprint(data?.resumeFingerprint),
+    searchCountry: multiLocation ? multiLocationSearchCountry(settings.searchLocation) : null,
   };
   const local = {
     memberId,

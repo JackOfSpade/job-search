@@ -24,7 +24,7 @@ function cardSourceKey(data) {
 
 /**
  * Cards drop the scorer's internal salary context (compensationContext) and
- * each Search's saved remote residences. Recover both from the card's origin
+ * the Search's country. Recover both from the card's origin
  * Search row, matched by the same source key Combine used, so a salary rerun
  * researches the same cohort a Combine would. A card whose source row is gone
  * still works; the host falls back to the card's own title and location.
@@ -37,7 +37,7 @@ export function compensationRowsFromCards(cards, modules) {
       const key = cardSourceKey(row);
       if (key && !rows.has(key)) rows.set(key, row);
     }
-    byModule.set(module.id, { rows, remoteResidences: module.remoteResidences || {}, searchCountryCode: module.searchCountryCode || '' });
+    byModule.set(module.id, { rows, searchCountryCode: module.searchCountryCode || '' });
   }
   let matched = 0;
   const rows = cards.map(card => {
@@ -53,7 +53,6 @@ export function compensationRowsFromCards(cards, modules) {
     return {
       ...data,
       ...(context ? { compensationContext: context } : {}),
-      compensationRemoteResidences: settings?.remoteResidences || {},
       ...(settings?.searchCountryCode ? { compensationSearchCountry: settings.searchCountryCode } : {}),
     };
   });
@@ -127,6 +126,15 @@ const SALARY_INPUT_FIELDS = ['matchScore', 'fitAssessment', 'experienceAssessmen
 export function listingChangedSalaryInputs(rows, cards) {
   return rows.some((row, index) => SALARY_INPUT_FIELDS.some(field =>
     JSON.stringify(row[field] ?? null) !== JSON.stringify(cards[index].data[field] ?? null)));
+}
+
+/** Country pills count only rows tagged with the country their search ran in. */
+export function finalCountryCountsOf(rows) {
+  const counts = {};
+  for (const row of rows) {
+    if (row?.searchCountry) counts[row.searchCountry] = (counts[row.searchCountry] || 0) + 1;
+  }
+  return counts;
 }
 
 /** Source pills count only the cards still on the Board. */

@@ -27,7 +27,8 @@ import {
 } from '../../apps/job-search/electron/ipc/jobs/coordinatorRun.js';
 import { MAX_COORDINATOR_PAIRS } from '../../shared/src/utils/jobCoordinatorPlan.js';
 import { sanitizeCoordinatorMembers } from '../../shared/electron/ipc/jobRunStaging.js';
-import { ipcMain, readRunState, startRun } from '../test-dependencies.js';
+import { ipcMain, readRunState, readStagedJobs, recordSourcePage, startRun } from '../test-dependencies.js';
+import { boardListingKey } from '../../shared/src/nodes/jobboard/mergeJobs.js';
 import { __registerJobsHandlersForTests } from '../../dev/electron/ipc/jobs.js';
 
 // The emitter queues its writes and returns without waiting for them to land
@@ -1017,6 +1018,138 @@ export default [
         const page = (await readJobListingStream(dir, 'page', null)).records.find(record => record.type === 'listing');
         assert.deepEqual(page.members, { m1: { drop: 'window' } });
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'multi-location members: ids with # and searchCountry survive sanitizing, stamp rows per country, drop independently',
+    async run() {
+      const us = member('card1', { searchCountry: 'US' });
+      const ca = member('card1#ca', { searchCountry: 'CA', canonicalLocation: 'Canada', countryScope: 'CA' });
+      const clean = sanitizeCoordinatorMembers([us, ca, member('card1#ca'), member('x#y', { searchCountry: 'MX' }), member('z')]);
+      assert.deepEqual(clean.map(m => m.memberId), ['card1', 'card1#ca', 'x#y', 'z'], 'duplicate dropped, # kept');
+      assert.deepEqual(clean.map(m => m.searchCountry), ['US', 'CA', null, null]);
+      const built = buildCoordinatorContext(request([us, ca], { queryMembers: [['card1', 'card1#ca'], ['card1#ca'], ['card1']] }));
+      assert.equal(built.error, undefined);
+      assert.deepEqual(built.ctx.members.map(m => m.searchCountry), ['US', 'CA']);
+      const ctx = built.ctx;
+      const both = job(1, { location: '', pairIndexes: [0] });
+      const usOnly = job(2, { pairIndexes: [0] });
+      const caOnly = job(3, { location: 'Toronto, Canada', pairIndexes: [1] });
+      const pass = applyMemberSettingsDrops([both, usOnly, caOnly], ctx, { now: new Date(T0) });
+      assert.deepEqual(pass.kept.map(row => [row.title, row.searchCountry]),
+        [['Engineer 1', 'US'], ['Engineer 1', 'CA'], ['Engineer 2', 'US'], ['Engineer 3', 'CA']]);
+      assert.deepEqual({ ...pass.kept[1], searchCountry: 'US' }, pass.kept[0], 'copies differ only by country');
+      assert.deepEqual(pass.outcomes.get(rowKeyOf(usOnly)), { 'card1#ca': { drop: 'country' } });
+      assert.equal(pass.outcomes.get(rowKeyOf(caOnly))?.card1?.drop, 'country');
+      const plain = buildCoordinatorContext(request([member('m1'), member('m2')])).ctx;
+      const unchanged = applyMemberSettingsDrops([job(9, { pairIndexes: [0] })], plain, { now: new Date(T0) }).kept;
+      assert.equal(unchanged.length, 1);
+      assert.equal('searchCountry' in unchanged[0], false);
+    },
+  },
+  {
+    // One cancel stops the whole run: both pass members of a two-location card
+    // sit in one run, and what the manifest keeps is what a resume rebuilds.
+    name: 'cancelling a run with a two-location card pauses it once and keeps both members, their ids and searchCountry, for a resume',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coordinator-two-location-cancel-'));
+      configureSharedAppDataRoot(path.join(dir, 'shared'));
+      configureJobListingStreamStorage({
+        root: jobListingStreamRoot(),
+        view: async () => ({ remote: new Map(), removed: new Set() }),
+        ensure: async () => {},
+        markRemoved: async () => {},
+        markStreamRemoved: async () => {},
+      });
+      const coordinatorId = 'coord-two-location';
+      let dispatched;
+      const firstDispatch = new Promise(resolve => { dispatched = resolve; });
+      try {
+        const { snapshotId } = await writeApprovedCareerSnapshotFixture();
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        fs.writeFileSync(canvasFilePath, '{}');
+        const now = new Date();
+        const data = {
+          type: 'jobhub', jobPreferences: 'data analyst roles', resumeFingerprint: 'c'.repeat(64), resumeProfile: { locations: ['Austin, TX'] },
+          careerSnapshotId: snapshotId, searchLocation: 'Austin, TX', preferredLocation: 'Austin, TX', enabledSourceIds: ['dice'],
+          collectionLimits: { jobsPerPlatform: 6, pagesPerPlatform: 1 },
+        };
+        const caData = { ...data, searchLocation: 'Toronto, Canada', preferredLocation: 'Toronto, Canada' };
+        const usPrep = { jobPreferences: 'data analyst roles', plan: { version: 1, titles: ['Data Analyst'] }, flatQueries: ['data analyst'], canonicalLocation: 'Austin, TX', canonicalCountry: 'US' };
+        const caPrep = { ...usPrep, canonicalLocation: 'Toronto, Canada', canonicalCountry: 'CA' };
+        const cooldown = await planMemberCooldowns([{ memberId: 'card1', data }, { memberId: 'card1#ca', data: caData }], { now: () => now });
+        const us = buildMemberSnapshot({ memberId: 'card1', data, careerSnapshotId: snapshotId, prep: usPrep, now, sourceIds: cooldown.dueByMember.card1, multiLocation: true });
+        const ca = buildMemberSnapshot({ memberId: 'card1#ca', data: caData, careerSnapshotId: snapshotId, prep: caPrep, now, sourceIds: cooldown.dueByMember['card1#ca'], multiLocation: true });
+        us.snapshot.searchCountry = 'US';
+        ca.snapshot.searchCountry = 'CA';
+        const payload = await buildCoordinatorSearchPayload({
+          coordinatorId, canvasFilePath, manualAiRunId: 'coordinator-run', identity: await coordinatorRunIdentity([us.snapshot, ca.snapshot]), operationAuthority: null,
+          snapshots: [us.snapshot, ca.snapshot], profileLocations: ['Austin, TX'], initialLookbackDays: us.local.lookbackDays || null, runOrigin: 'initial', carryOvers: [us.carry, ca.carry],
+        });
+        const authority = await claimJobAnalysisOperationAuthority({
+          canvasFilePath, hubId: coordinatorId, operationId: 'op-two-location',
+          semanticBase: { kind: 'search', careerSnapshotId: payload.careerSnapshotId, runId: null, fingerprint: 'two-location-cancel', analysisRevisionId: null, continuationId: null, sourceArtifactFingerprint: null },
+        });
+        assert.equal(authority.admitted, true);
+        __registerJobsHandlersForTests({
+          resolveRequiredPinnedCareerInput: async () => ({ profile: {}, careerData: '', pinned: true }),
+          fetchHttpSources: async (_queries, _sender, signal) => {
+            dispatched();
+            if (!signal?.aborted) await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }));
+            return [];
+          },
+        });
+        const sender = { id: 71_951, isDestroyed: () => false, once() {}, on() {}, removeListener() {}, send() {} };
+        const search = Promise.resolve(ipcMain.__getInvokeHandler('search-jobs')({ sender }, {
+          ...payload, nodeId: coordinatorId, canvasFilePath, careerSnapshotId: payload.careerSnapshotId, operationAuthority: authority.receipt,
+        })).then(result => ({ result }), error => ({ error }));
+        const within = (promise, ms) => Promise.race([promise.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), ms))]);
+        assert.equal(await within(firstDispatch, 10_000), true, 'the run dispatched');
+        const { manifest } = await readRunState(canvasFilePath, Date.now(), { nodeId: coordinatorId });
+        const paused = await ipcMain.__getInvokeHandler('pause-job-run-and-cancel')({ sender }, {
+          canvasFilePath, nodeId: coordinatorId, runId: manifest.runId, cause: 'user-stopped', operationAuthority: authority.receipt,
+        });
+        assert.equal(paused.settled, true, JSON.stringify(paused));
+        const outcome = await search;
+        assert.equal(outcome.error, undefined, String(outcome.error));
+        const after = (await readRunState(canvasFilePath, Date.now(), { nodeId: coordinatorId })).manifest;
+        assert.equal(after.runId, manifest.runId, 'the same run is kept for the resume');
+        assert.equal(after.recoveryDisposition, 'manual');
+        const kept = after.inputs.members;
+        assert.deepEqual(kept.map(m => [m.memberId, m.searchCountry]), [['card1', 'US'], ['card1#ca', 'CA']]);
+        assert.deepEqual(kept.map(m => m.canonicalLocation), ['Austin, TX', 'Toronto, Canada']);
+        const rebuilt = buildCoordinatorContext({
+          members: kept, queries: after.inputs.queries, queryLocations: after.inputs.queryLocations,
+          queryCountries: after.inputs.queryCountries, queryMembers: after.inputs.queryMembers,
+        });
+        assert.equal(rebuilt.error, undefined);
+        assert.deepEqual(rebuilt.ctx.members.map(m => [m.memberId, m.searchCountry]), [['card1', 'US'], ['card1#ca', 'CA']]);
+        assert.deepEqual(after.inputs.memberSnapshotIds, [snapshotId]);
+      } finally {
+        await drainJobListingStreamWrites();
+        configureJobListingStreamStorage(null);
+        registerJobsHandlers();
+        configureSharedAppDataRoot(null);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'a row stamped with searchCountry keeps it and its suffixed key through staging and back',
+    async run() {
+      const root = tempDir();
+      try {
+        const canvas = path.join(root, 'canvas.json');
+        await startRun(canvas, { runId: 'run-cc', startedAt: T0, nodeId: 'coordinator-1', queries: ['a'], sourceIds: ['indeed'], profileFingerprint: 'a'.repeat(64) });
+        const ca = job(1, { searchCountry: 'CA' });
+        const us = job(1, { searchCountry: 'US' });
+        await recordSourcePage(canvas, { sourceId: 'indeed', query: 'a', page: 0, jobs: [ca, us], now: T0 + 1, nodeId: 'coordinator-1' });
+        const staged = await readStagedJobs(canvas, { nodeId: 'coordinator-1' });
+        assert.deepEqual(staged.map(row => row.job.searchCountry), ['CA', 'US']);
+        assert.equal(boardListingKey(staged[0].job), `${boardListingKey(us)}|c:CA`, 'the CA copy keeps its suffix');
+        assert.equal(boardListingKey(staged[0].job), boardListingKey(ca), 'the key is the same after the round trip');
+        assert.equal(boardListingKey(staged[1].job), boardListingKey(us));
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
     },
   },
 ];

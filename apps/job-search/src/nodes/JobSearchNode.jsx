@@ -1,4 +1,6 @@
 import { waitForJobRendererCommit } from '../utils/jobRendererCommit';
+import { buildLocationScrapeGroups } from './jobsearch/locationScrapeDates';
+import { LocationScrapeDates } from './jobsearch/LocationScrapeDates';
 import { settlePreFenceCanvasBatches } from '../../../../shared/src/utils/quitCommitSettle';
 import { jobWorkflowNeedsQuitPause } from '../../../../shared/src/utils/quitWorkflowPause';
 import { hasLegacyPageScoring } from '../../../../shared/src/utils/jobScoringContract';
@@ -61,10 +63,12 @@ import {
   
   locationToLegacyText,
   
-  normalizeRemoteResidences,
+  legacyResidenceSnapshotFields,
   normalizeStructuredLocation,
-  writeLastRemoteResidences,
+  normalizeSearchLocations,
+  MAX_SEARCH_LOCATIONS,
 } from '../../../../shared/src/utils/jobSearchLocations';
+import { legacyCountryOnConversion, persistableExtraLocations, searchLocationsDisplayText } from './jobsearch/searchLocationEdits';
 import { JobSearchLocationFields } from '../components/JobSearchLocationFields';
 import { CareerCanvasFileImportDialog } from '../../../../shared/src/components/CareerCanvasFileImportDialog';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../../../shared/src/utils/persistenceTransientState';
@@ -297,7 +301,6 @@ function reanalysisInputFingerprint(data) {
     searchLocation: source.searchLocation || null,
     preferredLocation: source.preferredLocation || '',
     canonicalLocation: source.canonicalLocation || '',
-    remoteResidences: source.remoteResidences || null,
     gatheredCount: source.gatheredCount ?? null,
     scrapeWarnings: Array.isArray(source.scrapeWarnings) ? source.scrapeWarnings : [],
   });
@@ -1355,50 +1358,20 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     activeEnabledSourceIds,
     locationToLegacyText(getSearchLocation(data)),
   );
-  const lastCompletedRunAtText = formatCompletionTimestamp(latestSourceCompletedAt(data, coverageSourceIds));
-  const behindSources = sourcesBehindLatest(data, id, coverageSourceIds);
-  // A lagging platform still inside the 24-hour cooldown cannot start yet;
-  // the line says when it can instead of reading like a bug.
-  const catchUpFreshEntries = behindSources.length === 0
-    ? []
-    : partitionSourcesByRescrapeAge(data, behindSources.map(entry => entry.sourceId), Date.now()).fresh;
-  const catchUpText = formatCatchUpText(behindSources, catchUpFreshEntries, {
-    sourceName: sourceId => JOB_SOURCE_BY_ID[sourceId]?.name || sourceId,
-    formatDate: timestamp => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(timestamp)),
-    formatDateTime: timestamp => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(timestamp)),
+  // One entry per location (first location first), each computed from that
+  // location's own bookmarks by buildPassMemberData's view of the card.
+  const locationScrapeGroups = buildLocationScrapeGroups({
+    data,
+    nodeId: id,
+    enabledSourceIds: activeEnabledSourceIds,
+    now: Date.now(),
   });
+  const catchUpText = locationScrapeGroups[0].catchUpText;
   // Use the same compatibility resolver as the run itself so an older canvas
   // whose only surviving anchor is its saved window continues automatically
   // from that boundary after upgrading.
-  const hasRetainedSearchHistory = jobSearchHistoricalAnchor(data, id).timestamp != null;
+  const hasRetainedSearchHistory = locationScrapeGroups[0].hasRetainedSearchHistory;
   const canChooseInitialLookback = hubState === 'empty' && !hasRetainedSearchHistory;
-  // The run itself covers the broadest per-platform window, so preview that
-  // one; `nextJobSearchWindow` stays for callers that only need the hub anchor.
-  const upcomingSearchWindow = nextJobSearchWindow(data, id);
-  const upcomingSourceWindows = resolveJobSearchSourceWindows(
-    data,
-    id,
-    coverageSourceIds,
-    new Date(),
-    initialJobSearchLookbackDays(data),
-  );
-  const upcomingBroadestWindow = upcomingSourceWindows.runWindow;
-  const upcomingWindowStarts = new Set([
-    upcomingBroadestWindow.startTimestamp,
-    ...Object.values(upcomingSourceWindows.sourceWindows).map(window => window.startTimestamp),
-  ]);
-  const upcomingWindowsDiffer = upcomingWindowStarts.size > 1;
-  const upcomingSearchBoundary = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-    .format(new Date(upcomingBroadestWindow.startTimestamp));
-  const nextSearchWindowDescription = `from ${upcomingSearchBoundary}${
-    upcomingBroadestWindow.capped
-      ? upcomingSearchWindow.anchor.timestamp == null
-        ? ` (${initialJobSearchLookbackDays(data)}-day first scan)`
-        : ' (365-day safety cap)'
-      : upcomingSearchWindow.anchor.source === 'legacy-run-start'
-        ? ' (safe legacy overlap)'
-        : ''
-  }${upcomingWindowsDiffer ? ' (only catching-up platforms go back that far)' : ''}`;
 
   useEffect(() => {
     if (data.inputLocked || data.careerData || data.resumeProfile || data.filePath) {
@@ -2126,8 +2099,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const storeJobPreferences = data.jobPreferences || '';
   const storeSearchLocation = getSearchLocation(data);
   const storeSearchLocationKey = JSON.stringify(storeSearchLocation);
-  const storeRemoteResidences = normalizeRemoteResidences(data.remoteResidences);
-  const storeRemoteResidencesKey = JSON.stringify(storeRemoteResidences);
+  const storeSearchLocations = normalizeSearchLocations(data.searchLocations);
+  const storeSearchLocationsKey = JSON.stringify(storeSearchLocations);
   const [jobPreferences, setJobPreferencesDraft] = useState(storeJobPreferences);
   const [lastStoreJobPreferences, setLastStoreJobPreferences] = useState(storeJobPreferences);
   if (storeJobPreferences !== lastStoreJobPreferences) {
@@ -2140,11 +2113,15 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     setLastStoreSearchLocation(storeSearchLocationKey);
     setSearchLocationDraft(storeSearchLocation);
   }
-  const [remoteResidences, setRemoteResidencesDraft] = useState(storeRemoteResidences);
-  const [lastStoreRemoteResidences, setLastStoreRemoteResidences] = useState(storeRemoteResidencesKey);
-  if (storeRemoteResidencesKey !== lastStoreRemoteResidences) {
-    setLastStoreRemoteResidences(storeRemoteResidencesKey);
-    setRemoteResidencesDraft(storeRemoteResidences);
+  const [searchLocations, setSearchLocationsDraft] = useState(storeSearchLocations);
+  const [lastStoreSearchLocations, setLastStoreSearchLocations] = useState(storeSearchLocationsKey);
+  if (storeSearchLocationsKey !== lastStoreSearchLocations) {
+    setLastStoreSearchLocations(storeSearchLocationsKey);
+    // Our own persisted edit echoes back through the store; only an external
+    // change replaces the draft (which may hold a half-typed row).
+    if (JSON.stringify(persistableExtraLocations(searchLocations)) !== storeSearchLocationsKey) {
+      setSearchLocationsDraft(storeSearchLocations);
+    }
   }
   const preferencesAiWritten = searchPreferencesAuthor({ jobPreferences, aiSearchPreferences: data.aiSearchPreferences }) === 'ai';
   const setJobPreferences = useCallback((val) => {
@@ -2164,13 +2141,17 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       canonicalLocation: null,
     });
   }, [id, updateGlobal]);
-  const setRemoteResidence = useCallback((key, next) => {
-    if (!['usa', 'canada', 'other'].includes(key)) return;
-    const normalized = normalizeRemoteResidences({ ...remoteResidences, [key]: next });
-    setRemoteResidencesDraft(normalized);
-    writeLastRemoteResidences(normalized);
-    updateGlobal(id, { remoteResidences: normalized });
-  }, [id, remoteResidences, updateGlobal]);
+  // Extra locations only: the primary, its canonicalLocation and every
+  // passStates entry are deliberately left untouched.
+  const setSearchLocations = useCallback((next) => {
+    const draft = Array.isArray(next) ? next.slice(0, MAX_SEARCH_LOCATIONS - 1) : [];
+    setSearchLocationsDraft(draft);
+    updateGlobal(id, (node) => {
+      const nextExtras = persistableExtraLocations(draft);
+      const legacy = legacyCountryOnConversion(node?.data?.searchLocations, nextExtras, getSearchLocation(node?.data || {}), node?.data?.legacySearchCountry);
+      return { searchLocations: nextExtras, ...(legacy === null ? {} : { legacySearchCountry: legacy }) };
+    });
+  }, [id, updateGlobal]);
   // Cascade-delete every spawned child on hub unmount. Only source cards: the
   // results cascade (jobcard/jobgroup) is spawned and owned by the Job Board
   // Module — no card ever carries this hub's id as hubId (the legacy pre-split
@@ -2455,7 +2436,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         preferredLocation: data.preferredLocation,
         canonicalLocation: data.canonicalLocation,
       }),
-      remoteResidences: normalizeRemoteResidences(data.remoteResidences),
+      ...legacyResidenceSnapshotFields(data),
     };
     // A failure here leaves the run unfinished with its listings kept, so Try
     // again sends them; it must never look finished while listings are missing.
@@ -2531,7 +2512,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       runId: jobRunId,
       error: 'The scoring pipeline ended without a terminal result.',
     });
-  }, [id, updateGlobal, finishScoringAndSpawn, sendListings, appendJobsToDoneCanvas, completeManualAiRun, getNode, data.locationSnapshot, data.searchLocation, data.preferredLocation, data.canonicalLocation, data.remoteResidences, data.collectionScopeCaveats]);
+  }, [id, updateGlobal, finishScoringAndSpawn, sendListings, appendJobsToDoneCanvas, completeManualAiRun, getNode, data.locationSnapshot, data.searchLocation, data.preferredLocation, data.canonicalLocation, data.collectionScopeCaveats]);
 
   // A career-file drop creates the audited career snapshot before any job
   // provider is contacted. Startup connection checks must not turn that local
@@ -3022,7 +3003,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           preferredLocation: continuationData.preferredLocation,
           canonicalLocation: continuationData.canonicalLocation,
         }),
-        remoteResidences: normalizeRemoteResidences(continuationData.remoteResidences),
+        ...legacyResidenceSnapshotFields(continuationData),
       };
       const pausedAuthority = continuationData.analysisOperation?.authority || null;
       try {
@@ -3041,7 +3022,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             sourceGatheredCount: pausedGatheredCount,
             locationSnapshot,
             searchLocation: locationSnapshot.searchLocation || null,
-            remoteResidences: locationSnapshot.remoteResidences || null,
           },
         });
         if (saved && !saved.saved) {
@@ -3262,7 +3242,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         ?? null;
       const locationSnapshot = continuationData.locationSnapshot || {
         searchLocation: getSearchLocation(continuationData),
-        remoteResidences: normalizeRemoteResidences(continuationData.remoteResidences),
+        ...legacyResidenceSnapshotFields(continuationData),
       };
       const preferenceResult = await evaluatePreferencesForRun({ jobs: pending });
       if (cancelled()) return;
@@ -3289,7 +3269,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             sourceGatheredCount: pausedGatheredCount,
             locationSnapshot,
             searchLocation: locationSnapshot.searchLocation,
-            remoteResidences: locationSnapshot.remoteResidences,
           },
         });
         if (snapshotReceipt?.saved !== true) {
@@ -5441,7 +5420,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           preferredLocation: runData.preferredLocation,
           canonicalLocation: runData.canonicalLocation,
         }),
-        remoteResidences: normalizeRemoteResidences(runData.remoteResidences),
+        ...legacyResidenceSnapshotFields(runData),
       };
       let activeJobPreferences = String(runData.jobPreferences || '').trim();
       let preferencesPatch = null;
@@ -5501,7 +5480,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           manualAiRecoveryMode,
           jobPreferences: activeJobPreferences,
           searchLocation: locationSnapshot.searchLocation,
-          remoteResidences: locationSnapshot.remoteResidences,
         });
         if (cancelled()) return searchRunOutcome('cancelled');
         if (!reanalysisSnapshotStillCurrent()) return searchRunOutcome('superseded');
@@ -5537,7 +5515,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           manualAiRecoveryMode,
           jobPreferences: activeJobPreferences,
           searchLocation: locationSnapshot.searchLocation,
-          remoteResidences: locationSnapshot.remoteResidences,
         });
         if (cancelled()) return searchRunOutcome('cancelled');
         if (!reanalysisSnapshotStillCurrent()) return searchRunOutcome('superseded');
@@ -5628,7 +5605,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           preferenceEvaluation: preferenceResult.evaluation,
           preferenceCandidatePool: preferenceResult.candidatePool,
           searchLocation: locationSnapshot.searchLocation,
-          remoteResidences: locationSnapshot.remoteResidences,
           snapshotContext: {
             sourceHubId: currentId,
             runId: reanalysisRunId,
@@ -5641,7 +5617,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             jobPreferencePlan: jobPreferencesInterpretation,
             preferenceCandidatePool: preferenceResult.candidatePool,
             searchLocation: locationSnapshot.searchLocation,
-            remoteResidences: locationSnapshot.remoteResidences,
           },
         });
         if (cancelled()) return searchRunOutcome('cancelled');
@@ -5711,7 +5686,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         preferenceEvaluation: preferenceResult.evaluation,
         preferenceCandidatePool: preferenceResult.candidatePool,
         searchLocation: locationSnapshot.searchLocation,
-        remoteResidences: locationSnapshot.remoteResidences,
         snapshotContext: {
           sourceHubId: currentId,
           // Re-evaluation is downstream-only, but its scorer still writes a
@@ -5729,7 +5703,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
           jobPreferencePlan: jobPreferencesInterpretation,
           preferenceCandidatePool: preferenceResult.candidatePool,
           searchLocation: locationSnapshot.searchLocation,
-          remoteResidences: locationSnapshot.remoteResidences,
         },
       });
       if (cancelled()) return searchRunOutcome('cancelled');
@@ -6623,10 +6596,10 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
 
       try {
         const locationSnapshot = snapshot.locationSnapshot || snapshot.snapshotContext?.locationSnapshot || (
-          snapshot.snapshotContext?.searchLocation || snapshot.snapshotContext?.remoteResidences
+          snapshot.snapshotContext?.searchLocation
             ? {
                 searchLocation: normalizeStructuredLocation(snapshot.snapshotContext?.searchLocation),
-                remoteResidences: normalizeRemoteResidences(snapshot.snapshotContext?.remoteResidences),
+                ...legacyResidenceSnapshotFields({ remoteResidences: snapshot.snapshotContext?.remoteResidences }),
               }
             : null
         );
@@ -8031,12 +8004,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               {!hasCareerIdentity && !coordinatorOwnsCareer && careerFilePickerControls}
               {/* Clearing career data retains the module's scan history, and
                   replacement files automatically continue from that date. */}
-              {!!lastCompletedRunAtText && (
-                <p className="text-white/35 text-[9px] mt-1">Last scraped: {lastCompletedRunAtText}</p>
-              )}
-              {!!catchUpText && (
-                <p className="text-white/35 text-[9px] mt-1">Catching up: {catchUpText}</p>
-              )}
+              <LocationScrapeDates groups={locationScrapeGroups} state="setup" part="scraped" nextScanVisible={!platformsVerifying} />
               {!platformsVerifying && <div
                 className="nodrag mt-4 w-full flex flex-col items-stretch gap-1.5 text-[10px] text-white/40"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -8092,13 +8060,11 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                 <JobSearchLocationFields
                   searchLocation={searchLocation}
                   setSearchLocation={setSearchLocation}
-                  remoteResidences={remoteResidences}
-                  setRemoteResidence={setRemoteResidence}
+                  searchLocations={searchLocations}
+                  setSearchLocations={setSearchLocations}
                   disabled={controlsLocked || settingsFrozen}
                 />
-                <p className="text-center text-[9px] leading-snug text-white/30">
-                  Next scan: {nextSearchWindowDescription} through now.
-                </p>
+                <LocationScrapeDates groups={locationScrapeGroups} state="setup" part="next" />
                 {canChooseInitialLookback && (
                   <label className="flex items-center justify-between gap-2 text-[9px] leading-snug text-white/40">
                     <span>
@@ -8154,7 +8120,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         {isProcessing && (
           <JobSearchProcessingState
             nodeId={id}
-            moduleLabel={[data.resolvedRoles?.[0] || data.pinnedTitles?.[0], data.preferredLocation || data.canonicalLocation].filter(Boolean).join(' · ') || 'Job Search'}
+            moduleLabel={[data.resolvedRoles?.[0] || data.pinnedTitles?.[0], (data.searchLocations?.length ? searchLocationsDisplayText(data) : '') || data.preferredLocation || data.canonicalLocation].filter(Boolean).join(' · ') || 'Job Search'}
             careerRunId={data.careerImportCompilation?.manualAiRunId || null}
             statusLabel={statusLabel}
             hubState={hubState}
@@ -8241,8 +8207,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               availableSourceIds={ACTIVE_JOB_SOURCES}
               searchLocation={searchLocation}
               setSearchLocation={setSearchLocation}
-              remoteResidences={remoteResidences}
-              setRemoteResidence={setRemoteResidence}
+              searchLocations={searchLocations}
+              setSearchLocations={setSearchLocations}
               jobPreferences={jobPreferences}
               setJobPreferences={setJobPreferences}
               preferencesAiWritten={preferencesAiWritten}
@@ -8267,6 +8233,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
               resultDisposition={data.resultDisposition || null}
               lastCompletedRunAt={latestSourceCompletedAt(data) || null}
               catchUpText={catchUpText}
+              locationScrapeGroups={locationScrapeGroups}
             />
             {savedAnalysisPanel && (
               <div className="w-full px-3 pb-3" onPointerDown={(e) => e.stopPropagation()}>

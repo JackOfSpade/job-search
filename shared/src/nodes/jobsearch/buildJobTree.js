@@ -1427,6 +1427,7 @@ export function buildJobTreeNodes({
         // copy: the old per-card resumeProfile clone persisted N identical
         // profile objects into the canvas file and nothing ever read it.
         originHubId: job.originHubId || null,
+        searchCountry: job.searchCountry || null,
         // The Coordinator members the listing passed (its match
         // tabs). Always taken from the latest row, so a reused card never keeps
         // a tab for a member it no longer passes; absent on a solo Search's card.

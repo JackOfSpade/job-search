@@ -32,7 +32,8 @@ import { buildResumePayload, changedPreferencesMemberIds, COORDINATOR_PREFERENCE
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, splitStalledSources, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
-import { applyFrozenMemberWindows, buildPreSearchMarker, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
+import { buildPassMemberData, passPatchToCardPatch, splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses';
+import { applyFrozenMemberWindows, buildPreSearchMarker, countMemberCards, markerHasCardMember, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
 import { coordinatorStartupOfferFor } from './startupOffer';
 import { joinOrStart, laneHolderForLog } from './runStatusView';
 
@@ -301,7 +302,7 @@ export function useCoordinatorRun({
         pendingCareerSnapshotId: null,
         ...(receiptRecorded ? { pendingCollectionCompletion: null, pendingSourceCoverage: null, partialCollectionRunId: null } : {}),
         lastRunSummary: {
-          runId, completedAt: Date.now(), memberCount: (live.memberSnapshots || []).length,
+          runId, completedAt: Date.now(), memberCount: countMemberCards(live.memberSnapshots),
           gatheredCount: jobs.length, listingsSent: sent?.sent ?? null, fullCollection,
         },
         rerunOutcome: null,
@@ -335,15 +336,20 @@ export function useCoordinatorRun({
   /** Prepare each member in turn: a member's AI step may be a manual hand-off, one at a time. */
   const prepareMembers = useCallback(async (admitted, { manualAiRunId, cancelled, career = null }) => {
     const prepared = [];
-    preparingRef.current = { memberIds: admitted.map(member => member.memberId), manualAiRunId };
+    const cardIdOf = (member) => splitPassMemberId(member.memberId).cardId;
+    preparingRef.current = { memberIds: [...new Set(admitted.map(cardIdOf))], manualAiRunId };
     for (let index = 0; index < admitted.length; index += 1) {
       const member = admitted[index];
-      const live = getNode(member.memberId)?.data || member.data;
+      const { cardId, passKey } = splitPassMemberId(member.memberId);
+      preparingRef.current.currentMemberId = member.memberId;
+      // A pass view is rebuilt from the card's live data, after the earlier passes' patches landed.
+      const liveCard = getNode(cardId)?.data;
+      const live = (liveCard ? buildPassMemberData(liveCard, passKey) : null) || member.data;
       setPrepStatus({ index, total: admitted.length, label: memberLabel(live) });
       write({ hubState: 'interpreting-preferences' });
       const prep = await prepareMemberRun({
         data: live,
-        nodeId: member.memberId,
+        nodeId: cardId,
         careerSnapshotId: member.careerSnapshotId,
         // The Coordinator's one career data, for every member (admission proved each member carries it).
         profile: career ? career.profile : live.resumeProfile,
@@ -353,7 +359,7 @@ export function useCoordinatorRun({
         manualAiRunId,
         api: window.electronAPI,
         isCancelled: cancelled,
-        isCurrent: () => careerSnapshotBindingMatches({ careerSnapshotId: getNode(member.memberId)?.data?.careerSnapshotId }, member.careerSnapshotId),
+        isCurrent: () => careerSnapshotBindingMatches({ careerSnapshotId: getNode(cardId)?.data?.careerSnapshotId }, member.careerSnapshotId),
         log: line => EventLogger.log(line),
       });
       // The member's step is answered (or it never needed one): its hand-off is no longer open, so a
@@ -369,9 +375,9 @@ export function useCoordinatorRun({
       if (prep.cancelled) return { cancelled: true };
       if (prep.superseded) return { superseded: true, memberId: member.memberId };
       // The member's own card shows the role lock and queries a solo run would leave.
-      updateGlobal(member.memberId, (node) => (
+      updateGlobal(cardId, (node) => (
         careerSnapshotBindingMatches({ careerSnapshotId: node?.data?.careerSnapshotId }, member.careerSnapshotId)
-          ? prep.memberPatch : null));
+          ? passPatchToCardPatch(node.data, passKey, prep.memberPatch) : null));
       prepared.push({ member, prep, data: { ...live, ...prep.memberPatch } });
     }
     return { prepared };
@@ -450,7 +456,7 @@ export function useCoordinatorRun({
         if (!marker) return null;
         return {
           manualAiPreSearch: notePendingStep(marker, {
-            runId: detail.runId, memberId: detail.nodeId, task: detail.task || null, stepKey: detail.stepKey || null,
+            runId: detail.runId, memberId: preparing.currentMemberId || detail.nodeId, task: detail.task || null, stepKey: detail.stepKey || null,
           }),
         };
       });
@@ -460,7 +466,7 @@ export function useCoordinatorRun({
       const detail = event.detail || {};
       updateGlobal(id, (node) => {
         const marker = node?.data?.manualAiPreSearch;
-        return marker?.runId && marker.runId === detail.runId && marker.members?.[detail.nodeId] ? { manualAiPreSearch: null } : null;
+        return marker?.runId && marker.runId === detail.runId && markerHasCardMember(marker, detail.nodeId) ? { manualAiPreSearch: null } : null;
       });
     };
     document.addEventListener('non-api-ai-node-pending', onPending);
@@ -609,7 +615,7 @@ export function useCoordinatorRun({
           compareCareerSnapshots: window.electronAPI?.compareCareerSnapshots
             ? (args) => window.electronAPI.compareCareerSnapshots(args)
             : null,
-          isCurrent: (memberId, memberData) => getNode(memberId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
+          isCurrent: (memberId, memberData) => getNode(splitPassMemberId(memberId).cardId)?.data?.careerSnapshotId === memberData.careerSnapshotId,
           log: line => EventLogger.log(line),
         });
       if (cancelled()) return outcome('cancelled');
@@ -714,7 +720,7 @@ export function useCoordinatorRun({
 
       const built = prepared.prepared.map(({ member, prep, data: memberData }) => buildMemberSnapshot({
         memberId: member.memberId, data: memberData, careerSnapshotId: member.careerSnapshotId, prep,
-        sourceIds: cooldown.dueByMember[member.memberId], now: windowNow,
+        sourceIds: cooldown.dueByMember[member.memberId], now: windowNow, multiLocation: member.multiLocation === true,
       }));
       const snapshots = recovered ? applyFrozenMemberWindows(built.map(entry => entry.snapshot), recovered.marker) : built.map(entry => entry.snapshot);
       const locals = built.map(entry => entry.local);

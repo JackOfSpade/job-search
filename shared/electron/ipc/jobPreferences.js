@@ -98,7 +98,7 @@ const OUTCOMES = new Set(['confirmed', 'conflicts', 'unverified']);
 // full rationale). Kept as the data-field names themselves, not a display
 // label, so a renderer can map straight to the control without a second
 // lookup table.
-const SETTING_CONFLICT_KEYS = new Set(['searchLocation', 'remoteResidences', 'searchWindow', 'collectionLimits', 'enabledSourceIds']);
+const SETTING_CONFLICT_KEYS = new Set(['searchLocation', 'searchWindow', 'collectionLimits', 'enabledSourceIds']);
 const PREFERENCE_RESEARCH_RESPONSE_INVALID = 'JOB_PREFERENCE_RESEARCH_RESPONSE_INVALID';
 function throwIfAborted(signal) {
   if (signal?.aborted) throw signal.reason || new Error('Job preference evaluation cancelled.');
@@ -518,12 +518,11 @@ export async function interpretJobPreferences({ jobPreferences, preferencesAutho
     // that point — this is the one chance to catch it. False positives are
     // costly (they would nag the user off perfectly normal candidate facts),
     // so the boundary below is deliberately narrow and literal.
-    + 'Also detect settingConflicts: preferences text that restates one of these five search behaviors, each governed outside the preferences by a structured control or automatic policy: '
+    + 'Also detect settingConflicts: preferences text that restates one of these four search behaviors, each governed outside the preferences by a structured control or automatic policy: '
     + '(1) searchLocation — a PLACE the search should target, e.g. "Toronto only", "based near Austin". '
-    + '(2) remoteResidences — where a REMOTE role\'s salary should be benchmarked/paid from, when stated as such. '
-    + '(3) searchWindow — ANY RECENCY or posting-date bound, e.g. "only jobs posted this week", "nothing older than a month", or "since Tuesday". Before the first successful scan, the Look back control sets this window; every later scan starts from the prior successful scan boundary and runs through now. Recency/date-window prose MUST go ONLY to settingConflicts with setting="searchWindow"; NEVER also put it in direction, softPreferences, or strictRequirements. Its resolution must tell the user to use Look back before the first scan and that later windows are automatic, never controlled by the preferences. '
-    + '(4) collectionLimits — a RESULT-VOLUME or search-depth bound, e.g. "just the first page", "give me lots of jobs", "search deeply". '
-    + '(5) enabledSourceIds — NAMING specific job boards to include or exclude, e.g. "search LinkedIn and Indeed only", "skip Glassdoor". '
+    + '(2) searchWindow — ANY RECENCY or posting-date bound, e.g. "only jobs posted this week", "nothing older than a month", or "since Tuesday". Before the first successful scan, the Look back control sets this window; every later scan starts from the prior successful scan boundary and runs through now. Recency/date-window prose MUST go ONLY to settingConflicts with setting="searchWindow"; NEVER also put it in direction, softPreferences, or strictRequirements. Its resolution must tell the user to use Look back before the first scan and that later windows are automatic, never controlled by the preferences. '
+    + '(3) collectionLimits — a RESULT-VOLUME or search-depth bound, e.g. "just the first page", "give me lots of jobs", "search deeply". '
+    + '(4) enabledSourceIds — NAMING specific job boards to include or exclude, e.g. "search LinkedIn and Indeed only", "skip Glassdoor". '
     + 'For each, quote the offending text in `wrote`, name the setting, and write one sentence in `resolution` telling the user to use that control instead. '
     + 'The boundary that matters: a PLACE TO SEARCH is a setting; a FACT ABOUT THE CANDIDATE is a preference. Do NOT flag work authorization / visa / residency / citizenship status (e.g. "Canadian citizen, TN eligible, no H-1B sponsorship needed") — that is a genuine screening criterion no structured control expresses, and belongs in strictRequirements/softPreferences, not settingConflicts. Do NOT flag willingness to relocate, or anything about the employer, role, seniority level, tech stack, compensation, or perks — those have no dedicated control and are ordinary preference content. When in doubt, do not flag it: an empty settingConflicts array is the normal, expected result for most preferences.\n'
     + 'Also use `warnings` for genuine ambiguity or outright self-contradiction WITHIN the preferences themselves (e.g. it both requires and excludes the same thing, or gives two instructions that cannot both be followed). State only what you observed in the text — never assert which reading is correct or why the user wrote it. Leave `warnings` empty when the preferences are merely broad, exploratory, or under-specified; that is not a contradiction.\n'

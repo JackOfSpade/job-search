@@ -336,7 +336,7 @@ export function registerBoardHandlers(ctx) {
   // bucketing, so equivalent jobs across all merged search hubs share market
   // cohorts. Failures are represented per job as uncertain assessments rather
   // than discarding the board's scored jobs.
-  handleSafe('research-job-compensation', async (event, { jobs, nodeId, requestId = null, remoteResidences, salaryCareerSnapshotId } = {}, signal) => {
+  handleSafe('research-job-compensation', async (event, { jobs, nodeId, requestId = null, salaryCareerSnapshotId } = {}, signal) => {
     if (!Array.isArray(jobs)) throw new Error('Compensation research requires a jobs array.');
     const telemetry = getScopedJobsTelemetry(); // pin this attempt before reading career/model data
     const startedAt = Date.now();
@@ -345,7 +345,7 @@ export function registerBoardHandlers(ctx) {
     try {
       const careerInputs = await resolveBoardCompensationCareerInputs(jobs, { signal, salaryCareerSnapshotId });
       const enrichedJobs = await researchCompensationAssessments(jobs, {
-        remoteResidences: remoteResidences || {}, event, nodeId, requestId, signal, careerInputs, salaryCareerSnapshotId,
+        event, nodeId, requestId, signal, careerInputs, salaryCareerSnapshotId,
       });
       logger.info(`[Jobs][${nodeId}] Board compensation completed: ${enrichedJobs.length} job(s) in ${Date.now() - startedAt}ms`);
       return { success: true, jobs: enrichedJobs };
@@ -356,7 +356,7 @@ export function registerBoardHandlers(ctx) {
     } finally {
       // Renderer-injected per-origin residence context must never become card
       // or canvas data after it has served its one board-stage purpose.
-      for (const job of jobs) { delete job?.compensationRemoteResidences; delete job?.compensationSearchCountry; }
+      for (const job of jobs) { delete job?.compensationSearchCountry; }
     }
   });
 

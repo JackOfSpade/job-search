@@ -500,4 +500,16 @@ export default [
       assert.ok(board.indexOf('replaceBoardDisplayChildren({', at) > at, 'logged before the cards are replaced');
     },
   },
+  {
+    name: 'carryBoardFilters keeps the country filter only while its count is positive',
+    run: () => {
+      const base = { scoreRangeMin: 0, scoreRangeMax: 100, finalSourceCounts: {} };
+      const board = { countryFilter: 'CA' };
+      assert.equal(carryBoardFilters(board, { ...base, finalCountryCounts: { US: 2, CA: 1 } }).countryFilter, 'CA');
+      assert.equal(carryBoardFilters(board, { ...base, finalCountryCounts: { US: 2 } }).countryFilter ?? null, null);
+      assert.equal(carryBoardFilters(board, { ...base, finalCountryCounts: { US: 2, CA: 0 } }).countryFilter ?? null, null);
+      assert.equal(carryBoardFilters(board, base).countryFilter ?? null, null);
+      assert.equal(carryBoardFilters({}, { ...base, finalCountryCounts: { CA: 1 } }).countryFilter ?? null, null);
+    },
+  },
 ];

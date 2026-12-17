@@ -16,7 +16,7 @@ import {
   saveRoleFamilyExperienceBandsBatch,
 } from '../../../../../shared/electron/ipc/settings.js';
 import { wrapUntrustedText } from '../../../../../shared/electron/ipc/promptSafety.js';
-import { diagnoseCompensationExperienceBandLadder, parseGuaranteedCashOffer, compensationAssessment, typicalCompetitiveBand, resolveCompensationMarketCurrency, resolveCompensationLocation, compensationResidencesForJob, compensationCohortKey, selectComparableEvidence, classifyCompensationFitEligibility, selectCompensationExperienceYears, estimateCompensationExperienceYearsFromDescription, isValidCompensationExperienceBandLadder, selectCompensationExperienceBand, sourcesPresentInGroundedResearch, isAuditableCompensationSource, classifyCompensationLocationGap, retainConsistentCompetitiveRanges } from '../../../../../shared/electron/ipc/jobCompensation.js';
+import { diagnoseCompensationExperienceBandLadder, parseGuaranteedCashOffer, compensationAssessment, typicalCompetitiveBand, resolveCompensationMarketCurrency, resolveCompensationLocation, compensationCohortKey, selectComparableEvidence, classifyCompensationFitEligibility, selectCompensationExperienceYears, estimateCompensationExperienceYearsFromDescription, isValidCompensationExperienceBandLadder, selectCompensationExperienceBand, sourcesPresentInGroundedResearch, isAuditableCompensationSource, classifyCompensationLocationGap, retainConsistentCompetitiveRanges } from '../../../../../shared/electron/ipc/jobCompensation.js';
 import { buildPersonalSalaryEvidence, PERSONAL_SALARY_GUIDANCE_PROMPT, PERSONAL_SALARY_METHODOLOGY_VERSION, validatePersonalSalaryRecommendation } from '../../../../../shared/electron/ipc/personalSalaryRecommendation.js';
 import { buildJobLocationLookupRequest, selectLookupRequests, runJobLocationLookup, applyLookedUpLocation, locationSourceLink } from '../jobLocationLookup.js';
 import { consolidatedSinglePlace } from '../../../../../shared/electron/ipc/officialPostingMatch.js';
@@ -1423,7 +1423,7 @@ async function consolidatedPostingLocationFromStore(job) {
  * Every failure is converted into an assessment on the affected card; no
  * research error may discard a scored job or reject the score-jobs IPC call.
  */
-export async function researchCompensationAssessments(scoredJobs, { remoteResidences = {}, event, nodeId, requestId = null, signal, locationLookupCallRaw = callLLMRaw, careerInputs = new Map(), salaryCareerSnapshotId, getPostingView = getOfficialPostingView, getConsolidatedLocation = consolidatedPostingLocationFromStore } = {}) {
+export async function researchCompensationAssessments(scoredJobs, { event, nodeId, requestId = null, signal, locationLookupCallRaw = callLLMRaw, careerInputs = new Map(), salaryCareerSnapshotId, getPostingView = getOfficialPostingView, getConsolidatedLocation = consolidatedPostingLocationFromStore } = {}) {
   const postingJob = await officialPostingConsumerMap(scoredJobs, { getView: getPostingView });
   const researchedAt = new Date().toISOString();
   const total = Array.isArray(scoredJobs) ? scoredJobs.length : 0;
@@ -1474,7 +1474,7 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
       // stored posting may still say where the job is. Location only: the salary stays the scraped one.
       if (!normalizeOfficialPosting(job?.officialPosting)) continue;
       const baseContext = compensationContextForSalary(consumer, job.compensationContext || {});
-      if (resolveCompensationLocation(consumer, baseContext, compensationResidencesForJob(job, remoteResidences))) continue;
+      if (resolveCompensationLocation(consumer, baseContext)) continue;
       const place = await getConsolidatedLocation(job);
       if (!place) continue;
       const otherPlaces = place.otherPlaces.slice(0, 3).join('; ');
@@ -1499,7 +1499,7 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
     // "San Francisco, CA or Remote (USA)") must not erase a usable scraped
     // location, and it must not attach the employer-posting work-location link.
     const officialLocationResolves = Boolean(resolveCompensationLocation(
-      located.job, located.context, compensationResidencesForJob(job, remoteResidences)));
+      located.job, located.context));
     const applied = officialLocationResolves ? located : { job: shadow, context };
     const otherPlaces = narrowed && officialLocationResolves ? narrowed.others.slice(0, 3).join('; ') : '';
     locationLookupHits.set(job, { ...applied, official: true,
@@ -1515,7 +1515,7 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
     const evaluationJob = hit?.job || postingJob(job);
     const baseContext = hit?.context || compensationContextForSalary(evaluationJob, job.compensationContext || {});
     // Only a row that names no usable place: a remote posting missing a saved residence keeps its official facts.
-    if (classifyCompensationLocationGap(evaluationJob, baseContext, compensationResidencesForJob(job, remoteResidences)) !== 'fixable') continue;
+    if (classifyCompensationLocationGap(evaluationJob, baseContext) !== 'fixable') continue;
     if (hit?.job?.remote === true) continue;
     const place = consolidatedSinglePlace(job);
     if (!place) continue;
@@ -1559,7 +1559,7 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
         unscored: isUnscoredPlaceholderCard(job) || isLegacyUnscoredPlaceholder(job),
       }) !== 'eligible') continue;
       const lookupContext = compensationContextForSalary(job, job.compensationContext || {});
-      const gap = classifyCompensationLocationGap(job, lookupContext, compensationResidencesForJob(job, remoteResidences));
+      const gap = classifyCompensationLocationGap(job, lookupContext);
       if (gap !== 'fixable') continue;
       const request = buildJobLocationLookupRequest(job);
       if (!request) { locationLookup.noIdentityJobs++; continue; }
@@ -1649,7 +1649,7 @@ export async function researchCompensationAssessments(scoredJobs, { remoteReside
     // null exactly as before.
     const lookupHit = locationLookupHits.get(job);
     const evaluationJob = lookupHit?.job || consumer;
-    const location = resolveCompensationLocation(evaluationJob, lookupHit?.context || context, compensationResidencesForJob(job, remoteResidences));
+    const location = resolveCompensationLocation(evaluationJob, lookupHit?.context || context);
     const offer = parseGuaranteedCashOffer(evaluationJob, location);
     if (lookupHit && !lookupHit.official) {
       if (location) locationLookup.resolved++;

@@ -119,10 +119,36 @@ export function unionScoredJobs(jobArrays, stats) {
  * rows; across modules, no listing proof exists, so preserve both. An object
  * Map key intentionally makes unlinked legacy rows with no origin unique.
  */
-function boardListingKey(job) {
-  if (String(job?.url || job?.googleCardUrl || '').trim()) return jobTitleCompanyUrlKey(job);
+export function countryKeySuffix(job) {
+  const code = typeof job?.searchCountry === 'string' ? job.searchCountry.trim().toUpperCase() : '';
+  return code && code !== 'US' ? `|c:${code}` : '';
+}
+
+/**
+ * Stamp the country a converted multi-location card used to search onto its
+ * old untagged rows, so they key like their new `|c:CA` twins. Pure: returns
+ * fresh objects only for rows that change; everything else is the same object.
+ * Only 'CA'-style non-US codes matter (US and '' leave rows untagged).
+ */
+export function applyLegacySearchCountry(rows, legacyByOrigin) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!legacyByOrigin || typeof legacyByOrigin !== 'object') return list.slice();
+  return list.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    if (typeof row.searchCountry === 'string' && row.searchCountry.trim()) return row;
+    const origin = String(row.originHubId || row.originMemberId || '').trim();
+    if (!origin || !Object.prototype.hasOwnProperty.call(legacyByOrigin, origin)) return row;
+    const code = String(legacyByOrigin[origin] || '').trim().toUpperCase();
+    if (!code || code === 'US') return row;
+    return { ...row, searchCountry: code };
+  });
+}
+
+export function boardListingKey(job) {
+  const suffix = countryKeySuffix(job);
+  if (String(job?.url || job?.googleCardUrl || '').trim()) return `${jobTitleCompanyUrlKey(job)}${suffix}`;
   const originHubId = String(job?.originHubId || '').trim();
-  return originHubId ? `unlinked:${originHubId}|${jobTitleCompanyLocationKey(job)}` : job;
+  return originHubId ? `unlinked:${originHubId}|${jobTitleCompanyLocationKey(job)}${suffix}` : job;
 }
 
 // Saved canvases and provider responses can outlive a renderer update. Keep one
@@ -139,27 +165,25 @@ function jobMatchScore(job) {
 }
 
 /**
- * Attach the transient residence settings belonging to each merged job's
- * originating search module. A board can combine modules configured with
- * different residences, so selecting one board-wide map would research some
- * remote listings against the wrong market. The helper is pure: callers get
- * cloned job objects and the stored scored jobs remain untouched.
+ * Attach the transient search country belonging to each merged job's
+ * originating search module. The helper is pure: callers get cloned job
+ * objects and the stored scored jobs remain untouched.
  *
  * The main-process board-stage handler removes this field in `finally` after
  * research; buildJobTreeNodes also uses an explicit whitelist, so it can never
  * become persisted card data.
  */
-export function attachCompensationRemoteResidences(jobs, residencesByOrigin = {}, searchCountryByOrigin = {}) {
+export function attachCompensationSearchCountry(jobs, searchCountryByOrigin = {}) {
   return (Array.isArray(jobs) ? jobs : []).map((job) => {
     // The country its Job Search was for. With the listing's own board site it
     // tells the pay check which dollar a bare "$" is when the place names no
     // country. Transient, like the residences.
     // A Coordinator row's settings are its origin member's, not the Coordinator's.
     const originId = job?.originMemberId || job?.originHubId;
-    const searchCountry = searchCountryByOrigin?.[originId];
+    const ownCountry = typeof job?.searchCountry === 'string' ? job.searchCountry.trim() : '';
+    const searchCountry = ownCountry || searchCountryByOrigin?.[originId];
     return {
       ...job,
-      compensationRemoteResidences: residencesByOrigin?.[originId] || {},
       ...(typeof searchCountry === 'string' && searchCountry ? { compensationSearchCountry: searchCountry } : {}),
     };
   });
@@ -210,13 +234,16 @@ const FINGERPRINT_CACHE = new WeakMap();
 
 /**
  * Fingerprint every immutable Job Search input that can alter a Board card.
- * Candidate residence is included because the Board compensation pass chooses
- * its comparison market from this per-Search snapshot. Keeping this helper
+ * BACKWARD COMPATIBILITY: the per-country remote-residence inputs were removed,
+ * but Boards saved before that carry a fingerprint that folds the saved
+ * residence map in. Callers still pass whatever a saved Search snapshot holds
+ * (empty for new data) so existing signatures recompute byte-identically and
+ * no Board turns stale. Keeping this helper
  * beside moduleFingerprint also lets graph duplication rebuild an equivalent
  * signature after Search node ids/provenance are remapped.
  */
-export function moduleCombineFingerprint(scoredJobs, remoteResidences) {
-  const source = remoteResidences && typeof remoteResidences === 'object' ? remoteResidences : {};
+export function moduleCombineFingerprint(scoredJobs, legacySavedResidences) {
+  const source = legacySavedResidences && typeof legacySavedResidences === 'object' ? legacySavedResidences : {};
   const residenceRows = ['usa', 'canada', 'other'].map((key) => {
     const value = source[key] && typeof source[key] === 'object' ? source[key] : {};
     return [
@@ -407,6 +434,7 @@ export function moduleFingerprint(scoredJobs) {
     fold(j.posted);
     fold(j.language);
     fold(j.originHubId);
+    if (j.searchCountry) fold(j.searchCountry);
     // A change in the career snapshot changes what this card is allowed to
     // generate, even if the listing and score happen to be identical.
     fold(j.careerSnapshotId);

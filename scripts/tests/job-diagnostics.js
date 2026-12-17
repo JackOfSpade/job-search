@@ -9600,16 +9600,18 @@ export default [
     },
   },
 {
-    name: 'Job search locations: remote company scope and worker residence are labeled separately',
+    name: 'Job search locations: the card holds several search locations and no remote salary inputs',
     run: () => {
       const fields = fs.readFileSync(path.resolve('apps/job-search/src/components/JobSearchLocationFields.jsx'), 'utf8');
-      assert(fields.includes('Remote salary location')
-        && fields.includes('U.S. employer')
-        && fields.includes('Canadian employer')
-        && fields.includes('Other / worldwide employer')
-        && fields.includes('Your city while working remotely')
+      assert(fields.includes('Add search location')
+        && fields.includes("'Extra search'")
+        && !fields.includes('Remote salary location')
+        && !fields.includes('U.S. employer')
+        && !fields.includes('Canadian employer')
+        && !fields.includes('Other / worldwide employer')
+        && !fields.includes('Your city while working remotely')
         && !fields.includes('Remote role scope:'),
-      'remote salary fields must compactly distinguish the employer location buckets from the worker residence');
+      'the location card must offer several search locations and no remote salary residence inputs');
       return { clearLabels: true };
     },
   },

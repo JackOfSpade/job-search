@@ -1,4 +1,5 @@
 import { AiWrittenMark } from './AiWrittenMark';
+import { LocationScrapeDates } from './LocationScrapeDates';
 import { CopyPreferencesButton } from './CopyPreferencesButton';
 import React, { useState } from 'react';
 import { LiveCareerCompilationProgress } from '../../../../../shared/src/components/CareerCompilationProgress';
@@ -23,7 +24,6 @@ import { JobSearchCoordinatorSlot } from './JobSearchCoordinatorSlot';
 // render (see settingConflicts' fail-open normalization contract).
 const SETTING_CONTROL_LABELS = {
   searchLocation: 'Search location',
-  remoteResidences: 'Remote salary residences',
   searchWindow: 'Posting date window',
   collectionLimits: 'Jobs / platform & Browser pages / search',
   enabledSourceIds: 'Job platforms',
@@ -169,8 +169,8 @@ export function JobSearchDoneState({
   availableSourceIds,
   searchLocation,
   setSearchLocation,
-  remoteResidences,
-  setRemoteResidence,
+  searchLocations,
+  setSearchLocations,
   // Search Preferences — free text the AI reads to determine which roles to
   // search plus directions, preferences, and deal-breakers. Field/prop name
   // stays `jobPreferences` (wire-compatible with the backend and IPC arg);
@@ -227,6 +227,8 @@ export function JobSearchDoneState({
   // the enabled platforms and their per-platform coverage; the done state just
   // shows it beside "Last scraped".
   catchUpText = null,
+  // Per-location date groups (two or more locations); see locationScrapeDates.js.
+  locationScrapeGroups = null,
 }) {
   const { addToast } = useToast();
   // The settings are frozen once a resolution has run. resolvedRolesMeta is written
@@ -297,16 +299,14 @@ export function JobSearchDoneState({
       <p className="text-white/40 text-xs">
         {resultLabel}
       </p>
-      {lastCompletedRunAtText && (
-        <p className="text-white/35 text-[9px] mt-0.5">
-          Last scraped: {lastCompletedRunAtText}
-        </p>
-      )}
-      {catchUpText && (
-        <p className="text-white/35 text-[9px] mt-0.5">
-          Catching up: {catchUpText}
-        </p>
-      )}
+      <LocationScrapeDates
+        groups={locationScrapeGroups || [{ passKey: null, heading: null, doneLastCompletedRunAtText: lastCompletedRunAtText, lastCompletedRunAtText, catchUpText }]}
+        state="done"
+        nextScanVisible={false}
+        part="scraped"
+        nextScanVisible={false}
+        lineSpacing="mt-0.5"
+      />
 
       {/* Keep the completed run's funnel compact. The evaluative AI narrative
           belongs in the closed Match details disclosure below. */}
@@ -506,8 +506,8 @@ export function JobSearchDoneState({
           <JobSearchLocationFields
             searchLocation={searchLocation}
             setSearchLocation={setSearchLocation}
-            remoteResidences={remoteResidences}
-            setRemoteResidence={setRemoteResidence}
+            searchLocations={searchLocations}
+            setSearchLocations={setSearchLocations}
             compact
             disabled={settingsFrozen}
           />

@@ -860,24 +860,6 @@ function recognizedCoarseLocationCountry(raw) {
   return !parsed.countryConflict && parsed.scope === 'country' ? String(parsed.country || '').trim() : '';
 }
 
-/** Retain a recognized country from a compact listing location, including a city. */
-function parseRemoteListingLocation(raw) {
-  const remainder = String(raw || '').replace(/\bremote\b/ig, ' ')
-    .replaceAll('(', ' ').replaceAll(')', ' ').replaceAll('[', ' ').replaceAll(']', ' ')
-    .replace(/^[\s,;:|/\-–—]+|[\s,;:|/\-–—]+$/g, '').trim();
-  return normalizeLocationInput(remainder);
-}
-
-function recognizedRemoteLocationCountry(raw) {
-  const parsed = parseRemoteListingLocation(raw);
-  // A province/state-qualified remote place ("Remote - Ontario, Canada")
-  // names the same country as the bare-country form, so its country is a
-  // permitted residence scope too.
-  return !parsed.countryConflict && ['country', 'subdivision', 'city', 'state'].includes(parsed.scope)
-    ? String(parsed.country || '').trim()
-    : '';
-}
-
 function isNonGeographicCompensationLocation(raw) {
   const value = String(raw || '').trim();
   return !value || NON_GEOGRAPHIC_LOCATION_RE.test(value)
@@ -943,51 +925,7 @@ export function canonicalizeCompensationLocation(location = {}) {
   };
 }
 
-/** Board Combine can carry a different saved residence for each origin hub. */
-export function compensationResidencesForJob(job = {}, fallback = {}) {
-  const scoped = job?.compensationRemoteResidences;
-  return scoped && typeof scoped === 'object' && !Array.isArray(scoped) ? scoped : fallback;
-}
-
-/**
- * Which saved remote residence a Remote posting maps to ('usa' | 'canada' |
- * 'other'), or '' when the posting states no usable region/country.
- * Shared by the resolver and by the career-site lookup gate so the two can
- * never disagree about what "bare Remote" means.
- */
-function remoteResidenceKeyFor(context = {}, rawLocation = '') {
-  const region = String(context.remoteRegion || '').trim().toLowerCase();
-  // Structured restrictions are authoritative. Otherwise the compact listing
-  // location can select a residence for an explicitly provisional salary
-  // estimate. This does not establish hiring eligibility. Bare Remote stays
-  // unresolved; never choose an arbitrary residence across countries.
-  const structuredPermittedCountry = normalizeCountry(context.remoteCountry);
-  const rawPlace = parseRemoteListingLocation(rawLocation);
-  // A city is only a provisional country hint when no region was established.
-  // In particular, a U.S. board city must not narrow an Americas/global role
-  // and invalidate the already selected Canadian "other" residence.
-  const allowCountryHint = !region || region === 'unknown' || rawPlace.scope === 'country' || rawPlace.scope === 'subdivision';
-  const permittedCountry = structuredPermittedCountry || (allowCountryHint ? recognizedRemoteLocationCountry(rawLocation) : '');
-  const key = region === 'usa' || region === 'us'
-    ? 'usa'
-    : region === 'canada' || region === 'ca'
-      ? 'canada'
-      : region === 'other' || /^(?:worldwide|global|anywhere)$/i.test(region)
-        ? 'other'
-        : /^(?:united states(?: of america)?|usa|us)$/i.test(permittedCountry)
-          ? 'usa'
-          : /^canada$/i.test(permittedCountry)
-            ? 'canada'
-            : permittedCountry
-              ? 'other'
-              : '';
-  const provisional = !structuredPermittedCountry && (!region || region === 'unknown')
-    && Boolean(permittedCountry)
-    && !['country', 'subdivision'].includes(rawPlace.scope);
-  return { key, permittedCountry, provisional };
-}
-
-export function resolveCompensationLocation(job = {}, context = {}, remoteResidences = {}) {
+export function resolveCompensationLocation(job = {}, context = {}) {
   const rawLocation = String(job.location || '').trim();
   const statedWorkMode = String(context.workMode || '').trim().toLowerCase();
   // Raw scraper evidence is primary for this decision. A stale/incorrect LLM
@@ -1010,20 +948,18 @@ export function resolveCompensationLocation(job = {}, context = {}, remoteReside
     if (/^(?:remote|hybrid|on[-\s]?site|onsite|anywhere|worldwide|global)$/i.test(location)) return null;
     return location ? canonicalizeCompensationLocation({ kind: 'job_location', display: location }) : null;
   }
-  const { key, permittedCountry, provisional } = remoteResidenceKeyFor(context, rawLocation);
-  const value = key ? remoteResidences?.[key] : null;
-  const country = normalizeCountry(value?.country || value?.countryCode);
-  // A malformed saved residence must only make this optional comparison
+  // The owner relocates to the employer's state/province, remote or not, so a
+  // remote posting is compared at the COMPANY's headquarters place. Saved
+  // place.
+  const hq = job.companyHeadquarters;
+  const country = normalizeCountry(hq?.country || hq?.countryCode);
+  const subdivision = String(hq?.subdivision || '').trim();
+  // A missing or malformed headquarters only makes this optional comparison
   // uncertain; it must never be treated as a credible salary market.
-  if (!key || !country || value?.countryConflict) return null;
-  if (key === 'other' && permittedCountry
-    && !/^(?:worldwide|global|anywhere|multiple|unspecified|unknown)$/i.test(permittedCountry)
-    && permittedCountry.localeCompare(country, undefined, { sensitivity: 'base' }) !== 0) return null;
-  const bits = [value.city, value.subdivision, country].map(v => String(v || '').trim()).filter(Boolean);
+  if (!subdivision || !country || hq?.countryConflict) return null;
   return canonicalizeCompensationLocation({
-    ...(provisional ? { basis: 'listing-country-residence-estimate' } : {}),
-    kind: `remote_${key}_residence`, key, country, city: value.city, subdivision: value.subdivision,
-    countryConflict: value?.countryConflict, display: bits.join(', '),
+    kind: 'remote_company_location', provisional: false, country, subdivision, city: '',
+    countryConflict: hq?.countryConflict, display: `${subdivision}, ${country}`,
   });
 }
 
@@ -1039,13 +975,15 @@ export function resolveCompensationLocation(job = {}, context = {}, remoteReside
  *   null       — a location already resolves; no lookup needed.
  * PURE; mirrors resolveCompensationLocation's branches.
  */
-export function classifyCompensationLocationGap(job = {}, context = {}, remoteResidences = {}) {
-  if (resolveCompensationLocation(job, context, remoteResidences)) return null;
+export function classifyCompensationLocationGap(job = {}, context = {}) {
+  if (resolveCompensationLocation(job, context)) return null;
   const rawLocation = String(job.location || '').trim();
   const rawRemote = job.remote === true || /\bremote\b/i.test(rawLocation);
   const statedWorkMode = String(context.workMode || '').trim().toLowerCase();
   if (!rawRemote && statedWorkMode !== 'remote') return 'fixable';
-  return remoteResidenceKeyFor(context, rawLocation).key ? 'residence' : 'fixable';
+  // A remote posting is compared at the company's headquarters, which an
+  // employer page can state, so it is always fixable by lookup.
+  return 'fixable';
 }
 
 /**

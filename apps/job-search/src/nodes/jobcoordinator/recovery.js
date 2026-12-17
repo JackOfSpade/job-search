@@ -4,6 +4,7 @@
  * whether a member's Search Preferences have changed since, and what a quit does to the card.
  * The React side lives in useCoordinatorRun.js.
  */
+import { splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 import { coordinatorRunIdentity, buildCoordinatorSearchPayload } from './memberSnapshot.js';
 
 export const COORDINATOR_PREFERENCES_CHANGED_NOTE = 'Resumed with the Search Preferences from when this run started.';
@@ -28,9 +29,10 @@ export function frozenResumeMembers(offer, node) {
 export function changedPreferencesMemberIds(snapshots, getMemberData) {
   const changed = [];
   for (const snapshot of Array.isArray(snapshots) ? snapshots : []) {
-    const live = getMemberData(snapshot.memberId);
+    const { cardId } = splitPassMemberId(snapshot.memberId);
+    const live = getMemberData(cardId);
     if (!live || String(live.jobPreferences || '').trim() !== String(snapshot.jobPreferences || '').trim()) {
-      changed.push(snapshot.memberId);
+      if (!changed.includes(cardId)) changed.push(cardId);
     }
   }
   return changed;

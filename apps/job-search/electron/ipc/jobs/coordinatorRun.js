@@ -374,7 +374,20 @@ export function applyMemberSettingsDrops(rows, ctx, { now = new Date() } = {}) {
   const dropsAll = (key) => ctx.members.every(member => outcomes.get(key)?.[member.memberId]?.drop);
   const kept = [];
   const droppedForAll = [];
-  for (const job of list) (dropsAll(rowKeyOf(job)) ? droppedForAll : kept).push(job);
+  for (const job of list) {
+    if (dropsAll(rowKeyOf(job))) { droppedForAll.push(job); continue; }
+    // A row owned by members searching different countries is kept once per country.
+    const countries = [];
+    const indexes = Array.isArray(job?.pairIndexes) && job.pairIndexes.length > 0 ? job.pairIndexes : null;
+    for (const member of ctx.members) {
+      if (!member.searchCountry || countries.includes(member.searchCountry)) continue;
+      if (indexes && !indexes.some(index => pairsOf.get(member.memberId).has(index))) continue;
+      if (outcomes.get(rowKeyOf(job))?.[member.memberId]?.drop) continue;
+      countries.push(member.searchCountry);
+    }
+    if (countries.length === 0 || !job || typeof job !== 'object') kept.push(job);
+    else for (const searchCountry of countries) kept.push({ ...job, searchCountry });
+  }
   return { kept, droppedForAll, outcomes };
 }
 

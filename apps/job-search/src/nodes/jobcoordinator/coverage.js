@@ -8,6 +8,7 @@ import { ALL_JOB_SOURCE_IDS } from '../../../../../shared/src/utils/constants.js
 import { normalizeCompletionTimestamp } from '../../../../../shared/src/utils/completionTimestamp.js';
 import { buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
 import { jobSearchDateDiagnosticPatch } from '../../../../../shared/src/utils/jobSearchDateDiagnostics.js';
+import { buildPassMemberData, passPatchToCardPatch, splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 
 const COLLECTION_DISPOSITIONS = new Set(['full', 'user-finished-partial', 'unfinished-sources']);
 
@@ -136,7 +137,9 @@ export function buildMemberCoveragePatch({ memberData, memberId, snapshot, local
 export function stalledMemberSources({ snapshots, locals, pending, getMemberData }) {
   const stalled = [];
   for (const snapshot of snapshots || []) {
-    const data = getMemberData(snapshot.memberId);
+    const { cardId, passKey } = splitPassMemberId(snapshot.memberId);
+    const cardData = getMemberData(cardId);
+    const data = cardData ? buildPassMemberData(cardData, passKey) : null;
     const local = (locals || []).find(entry => entry.memberId === snapshot.memberId) || null;
     const memberPending = memberPendingCoverage(pending, snapshot, local);
     if (!data || !memberPending || data.careerSnapshotId !== snapshot.careerSnapshotId) continue;
@@ -187,15 +190,18 @@ export function commitMemberCoverage({ snapshots, locals, pending, completion, f
   const committed = [];
   for (const snapshot of snapshots || []) {
     const local = (locals || []).find(entry => entry.memberId === snapshot.memberId) || null;
-    applyPatch(snapshot.memberId, (node) => {
-      const data = node?.data;
-      if (!data || data.careerSnapshotId !== snapshot.careerSnapshotId) return null;
+    const { cardId, passKey } = splitPassMemberId(snapshot.memberId);
+    applyPatch(cardId, (node) => {
+      const cardData = node?.data;
+      if (!cardData || cardData.careerSnapshotId !== snapshot.careerSnapshotId) return null;
+      const data = buildPassMemberData(cardData, passKey);
+      if (!data) return null;
       const patch = buildMemberCoveragePatch({
         memberData: data, memberId: snapshot.memberId, snapshot, local, pending, completion, fullCollection,
       });
       if (!patch || Object.keys(patch).length === 0) return null;
       committed.push(snapshot.memberId);
-      return patch;
+      return passPatchToCardPatch(cardData, passKey, patch);
     });
   }
   return committed;

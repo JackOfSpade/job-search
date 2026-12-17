@@ -620,4 +620,23 @@ export default [
       assert(out.length === 2, `different title/company splits stay separate, got ${out.length}`);
     },
   },
+  {
+    name: 'consolidation: postings from different searchCountry never merge; untagged copies still do',
+    run: () => {
+      const a = { location: 'Toronto, ON', url: 'https://jobs.example.com/brightfield/ca1' };
+      const b = { location: 'Calgary, AB', url: 'https://jobs.example.com/brightfield/ca2' };
+      const split = consolidateJobLocations([makeJob({ ...a, searchCountry: 'US' }), makeJob({ ...b, searchCountry: 'CA' })]).jobs;
+      assert(split.length === 2, `US and CA copies stay separate, got ${split.length}`);
+      const sameCountry = consolidateJobLocations([makeJob({ ...a, searchCountry: 'CA' }), makeJob({ ...b, searchCountry: 'CA' })]).jobs;
+      assert(sameCountry.length === 1, `two CA copies merge, got ${sameCountry.length}`);
+      const untagged = consolidateJobLocations([makeJob(a), makeJob(b)]).jobs;
+      assert(untagged.length === 1, `untagged copies merge, got ${untagged.length}`);
+      assert(untagged[0].postingVariants.length === 2, 'two variants');
+      assert(buildPostingVariant(makeJob(a)).searchCountry === undefined, 'untagged variant has no searchCountry');
+      assert(buildPostingVariant(makeJob({ ...a, searchCountry: 'CA' })).searchCountry === 'CA', 'tagged variant keeps it');
+      const plain = [makeJob(a)];
+      assert(moduleFingerprint(plain) === moduleFingerprint([makeJob({ ...a })]), 'untagged fingerprint stable');
+      assert(moduleFingerprint(plain) !== moduleFingerprint([makeJob({ ...a, searchCountry: 'CA' })]), 'tagged fingerprint differs');
+    },
+  },
 ];

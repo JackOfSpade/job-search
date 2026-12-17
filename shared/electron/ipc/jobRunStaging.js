@@ -1299,6 +1299,7 @@ export function sanitizeCoordinatorMembers(value) {
       canonicalLocation: manifestText(raw.canonicalLocation, 300),
       countryScope: manifestText(raw.countryScope, 100),
       rawLocation: manifestText(raw.rawLocation, 300),
+      searchCountry: raw.searchCountry === 'US' || raw.searchCountry === 'CA' ? raw.searchCountry : null,
       collectionLimits: manifestMemberLimits(raw.collectionLimits),
       enabledSourceIds: manifestTextList(raw.enabledSourceIds, { maxItems: 25, maxItemLength: 40 }),
       searchWindow: sanitizeJobSearchWindow(raw.searchWindow),

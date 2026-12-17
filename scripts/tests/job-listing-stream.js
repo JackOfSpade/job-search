@@ -16,6 +16,7 @@ import {
   readJobListingStream,
   removeJobListingStream,
 } from '../../shared/electron/ipc/jobListingStream.js';
+import { applyLegacySearchCountry, boardListingKey, moduleFingerprint, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
 import { createListingStreamEmitter as createQueuedListingStreamEmitter, sendListingsToStream } from '../../apps/job-search/electron/ipc/jobs/listingStreamEmitter.js';
 
 // The emitter queues its writes and returns without waiting for them to land
@@ -635,6 +636,69 @@ export default [
       assert.equal(calls, 1, 'append is called synchronously, before page() is awaited');
       await pending;
       await emitter.flush();
+    },
+  },
+  {
+    name: 'listing stream: only a non-US searchCountry changes the stream key, and both copies survive the board union',
+    run() {
+      const base = { jobkey: 'jk123', title: 'Data Analyst', company: 'Acme', url: 'https://x.com/a/1' };
+      assert.equal(jobListingStreamKeyFor(base), 'jk123');
+      assert.equal(jobListingStreamKeyFor({ ...base, searchCountry: 'US' }), 'jk123');
+      assert.equal(jobListingStreamKeyFor({ ...base, searchCountry: '' }), 'jk123');
+      assert.equal(jobListingStreamKeyFor({ ...base, searchCountry: 'CA' }), 'jk123|c:CA');
+      assert.equal(boardListingKey(base), 'data analyst|acme|https://x.com/a/1');
+      assert.equal(boardListingKey({ ...base, searchCountry: 'US' }), 'data analyst|acme|https://x.com/a/1');
+      assert.equal(boardListingKey({ ...base, searchCountry: 'CA' }), 'data analyst|acme|https://x.com/a/1|c:CA');
+      const unlinked = { title: 'Data Analyst', company: 'Acme', originHubId: 'h1', location: 'Toronto' };
+      assert.equal(boardListingKey(unlinked), 'unlinked:h1|data analyst|acme|toronto');
+      assert.equal(boardListingKey({ ...unlinked, searchCountry: 'CA' }), 'unlinked:h1|data analyst|acme|toronto|c:CA');
+      const merged = unionScoredJobs([[{ ...base, searchCountry: 'CA', matchScore: 70 }, { ...base, searchCountry: 'US', matchScore: 60 }]]);
+      assert.equal(merged.length, 2);
+      assert.deepEqual(merged.map(j => j.searchCountry), ['CA', 'US']);
+      assert.equal(unionScoredJobs([[{ ...base, matchScore: 70 }, { ...base, matchScore: 60 }]]).length, 1);
+      assert.equal(moduleFingerprint([base]), '7:1:25002002');
+    },
+  },
+  {
+    name: 'applyLegacySearchCountry stamps only untagged rows of mapped origins, purely and idempotently',
+    run() {
+      const mk = (extra) => ({ title: 'Data Analyst', company: 'Acme', url: 'https://x.com/a/1', originHubId: 'h1', ...extra });
+      const untagged = mk({});
+      const tagged = mk({ searchCountry: 'US' });
+      const other = mk({ originHubId: 'h2' });
+      const rows = [untagged, tagged, other];
+      const snapshot = JSON.stringify(rows);
+      const out = applyLegacySearchCountry(rows, { h1: 'CA' });
+      assert.equal(JSON.stringify(rows), snapshot);
+      assert.notEqual(out[0], untagged);
+      assert.equal(out[0].searchCountry, 'CA');
+      assert.equal(untagged.searchCountry, undefined);
+      assert.equal(out[1], tagged);
+      assert.equal(out[2], other);
+      const again = applyLegacySearchCountry(out, { h1: 'CA' });
+      assert.equal(again[0], out[0]);
+      assert.deepEqual(again, out);
+      assert.equal(applyLegacySearchCountry(rows, { h1: 'US' })[0], untagged);
+      assert.equal(applyLegacySearchCountry(rows, { h1: '' })[0], untagged);
+      const member = { title: 'T', company: 'C', url: 'u', originMemberId: 'm1' };
+      assert.equal(applyLegacySearchCountry([member], { m1: 'CA' })[0].searchCountry, 'CA');
+    },
+  },
+  {
+    name: 'legacy-stamped old CA row and new CA twin union to one row; CA and US copies stay two',
+    run() {
+      const base = { title: 'Data Analyst', company: 'Acme', url: 'https://x.com/a/1', originHubId: 'h1' };
+      const oldRow = { ...base, matchScore: 70 };
+      const newCa = { ...base, searchCountry: 'CA', matchScore: 75 };
+      const newUs = { ...base, searchCountry: 'US', matchScore: 60 };
+      assert.equal(unionScoredJobs([[oldRow, newCa]]).length, 2);
+      const stamped = applyLegacySearchCountry([oldRow, newCa], { h1: 'CA' });
+      const merged = unionScoredJobs([stamped]);
+      assert.equal(merged.length, 1);
+      assert.equal(boardListingKey(stamped[0]), boardListingKey(newCa));
+      const cross = unionScoredJobs([applyLegacySearchCountry([oldRow, newUs], { h1: 'CA' })]);
+      assert.equal(cross.length, 2);
+      assert.deepEqual(cross.map(j => j.searchCountry).sort(), ['CA', 'US']);
     },
   },
 ];

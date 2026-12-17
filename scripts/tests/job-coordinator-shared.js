@@ -303,4 +303,39 @@ export default [
       assert.equal(rec2.summary().overlap.multiMember, 0);
     },
   },
+  {
+    name: 'soloSeenRows keys shown rows by the exact member id, so a pass member reads its own rows',
+    async run() {
+      const row = (brief, url) => ({ brief, state: 'shown', seen_date: '2024-01-01', source: 'indeed', company: 'Acme', title: 'T', location: 'L', url });
+      const history = { legacy: [], v2: [row('card', 'u0'), row('card#ca', 'u1')] };
+      assert.deepEqual(soloSeenRows(history, 'card#ca').map(r => r.url), ['u1']);
+      assert.deepEqual(soloSeenRows(history, 'card').map(r => r.url), ['u0']);
+    },
+  },
+  {
+    // A resume rebuilds the members from the manifest, never from the card:
+    // both passes of a two-location card keep their own location and country.
+    name: 'a resume rebuilds both passes of a two-location card with their own location and searchCountry',
+    async run() {
+      const { buildResumePayload, frozenResumeMembers, changedPreferencesMemberIds } = await import('../../apps/job-search/src/nodes/jobcoordinator/recovery.js');
+      const base = { careerSnapshotId: A, jobPreferences: '', jobPreferencePlan: null, queries: ['data analyst'], collectionLimits: { jobsPerPlatform: 5, pagesPerPlatform: 2 }, enabledSourceIds: ['indeed'], profileFingerprint: null };
+      const members = [
+        { ...base, memberId: 'card1', canonicalLocation: 'Austin, TX', countryScope: 'US', rawLocation: 'Austin, TX', searchCountry: 'US' },
+        { ...base, memberId: 'card1#ca', canonicalLocation: 'Toronto, Canada', countryScope: 'CA', rawLocation: 'Toronto, Canada', searchCountry: 'CA' },
+      ];
+      const offer = { runId: 'run-1', members };
+      const snapshots = frozenResumeMembers(offer, { memberSnapshots: [] });
+      assert.deepEqual(snapshots, members);
+      const { payload } = await buildResumePayload({ coordinatorId: 'coord', canvasFilePath: '/x', manualAiRunId: 'ai', offer, snapshots });
+      assert.deepEqual(payload.members.map(m => [m.memberId, m.canonicalLocation, m.searchCountry]),
+        [['card1', 'Austin, TX', 'US'], ['card1#ca', 'Toronto, Canada', 'CA']]);
+      assert.deepEqual(payload.queryLocations, ['Austin, TX', 'Toronto, Canada']);
+      assert.deepEqual(payload.queryCountries, ['US', 'CA']);
+      assert.deepEqual(payload.queryMembers, [['card1'], ['card1#ca']]);
+      // Preference changes are looked up on the card, not on the composite id.
+      const looked = [];
+      assert.deepEqual(changedPreferencesMemberIds(members, (id) => { looked.push(id); return { jobPreferences: '' }; }), []);
+      assert.deepEqual(looked, ['card1', 'card1']);
+    },
+  },
 ];

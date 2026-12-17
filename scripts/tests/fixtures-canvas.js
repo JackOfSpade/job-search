@@ -1752,7 +1752,6 @@ export default [
           jobPreferences: 'Historical preferences',
           searchLocation: { city: 'Ottawa', country: 'Canada' },
           preferredLocation: 'Ottawa, Canada',
-          remoteResidences: { canada: { city: 'Ottawa', country: 'Canada' } },
           // Legacy canvases may still carry this retired setting. It is run
           // state now, not a user-editable field Undo may resurrect.
           maxAgeDays: 14,
@@ -1778,7 +1777,6 @@ export default [
           jobPreferences: 'Live preferences',
           searchLocation: { city: 'Toronto', country: 'Canada' },
           preferredLocation: 'Toronto, Canada',
-          remoteResidences: { canada: { city: 'Toronto', country: 'Canada' } },
           maxAgeDays: 30,
           collectionLimits: { jobsPerPlatform: 100, pagesPerPlatform: 8 },
           enabledSourceIds: ['linkedin', 'indeed'],
@@ -1802,7 +1800,7 @@ export default [
       const restored = mergeNonRestorableNodeDataFromLive([historical], [live])[0];
       assert(restored.position.x === historical.position.x && restored.position.y === historical.position.y,
         'Job Search undo must still restore node-level canvas properties');
-      for (const field of ['jobPreferences', 'searchLocation', 'preferredLocation', 'remoteResidences', 'collectionLimits', 'enabledSourceIds', 'initialLookbackDays', 'locked']) {
+      for (const field of ['jobPreferences', 'searchLocation', 'preferredLocation', 'collectionLimits', 'enabledSourceIds', 'initialLookbackDays', 'locked']) {
         assert(JSON.stringify(restored.data[field]) === JSON.stringify(historical.data[field]),
           `Job Search undo must restore the historical user setting ${field}`);
       }
@@ -5174,12 +5172,13 @@ export default [
       // Completion history survives Clear career files. The empty state must
       // render a valid saved timestamp even when the clear patch removed every
       // career-identity field; missing/non-finite values must remain invisible.
-      const completionDateStart = source.indexOf('const lastCompletedRunAtText =');
-      const completionDateEnd = source.indexOf('\n\n  useEffect', completionDateStart);
-      const completionDate = source.slice(completionDateStart, completionDateEnd);
-      assert(completionDate.includes('formatCompletionTimestamp(latestSourceCompletedAt(data, coverageSourceIds))')
-        && emptyState.includes('!!lastCompletedRunAtText && (')
-        && !emptyState.includes('!!lastCompletedRunAtText && hasCareerIdentity'),
+      const dateHelper = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/locationScrapeDates.js'), 'utf8');
+      const dateLines = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/LocationScrapeDates.jsx'), 'utf8');
+      assert(dateHelper.includes('formatCompletionTimestamp(latestSourceCompletedAt(data, coverageSourceIds))')
+        && emptyState.includes('<LocationScrapeDates groups={locationScrapeGroups} state="setup" part="scraped"')
+        && !/hasCareerIdentity[^\n]*<LocationScrapeDates/.test(emptyState)
+        && dateLines.includes('{!!lastText && <p')
+        && !dateLines.includes('hasCareerIdentity'),
       'a valid persisted completion timestamp renders on a virgin/cleared empty hub without a career-identity gate');
       assert(emptyState.includes('canChooseInitialLookback')
         && emptyState.includes('First scan lookback')

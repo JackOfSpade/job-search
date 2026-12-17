@@ -23,6 +23,7 @@ import {
   buildMemberSnapshot,
   coordinatorRunIdentity,
   memberLabel,
+  memberSearchWindows,
   unionSourceWindows,
 } from '../../apps/job-search/src/nodes/jobcoordinator/memberSnapshot.js';
 import {
@@ -40,6 +41,7 @@ import {
   frozenResumeMembers,
   isOwnIncompleteOffer,
 } from '../../apps/job-search/src/nodes/jobcoordinator/recovery.js';
+import { buildPreSearchMarker, countMemberCards, markerHasCardMember, notePendingStep, settlePendingStep } from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
 import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
 import {
   buildSourceCoverageCommitPatch,
@@ -49,7 +51,8 @@ import {
   sourceReadContextKey,
   sourceReadKeysForRun,
 } from '../../shared/src/utils/jobSearchSourceCoverage.js';
-import { getSearchLocation, normalizeRemoteResidences } from '../../shared/src/utils/jobSearchLocations.js';
+import { getSearchLocation } from '../../shared/src/utils/jobSearchLocations.js';
+import { cardTagsSearchCountry, listCardPasses, multiLocationSearchCountry } from '../../shared/src/utils/jobSearchPasses.js';
 import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { jobWorkflowNeedsQuitPause, savedWorkflowQuitPausePatch } from '../../shared/src/utils/quitWorkflowPause.js';
 import { buildSourceCardElements } from '../../apps/job-search/src/nodes/jobcoordinator/spawnCards.js';
@@ -90,6 +93,7 @@ const prepArgs = (data, api, extra = {}) => ({
   preferredLocation: 'Toronto', manualAiRunId: 'run', api, ...extra,
 });
 
+const BOISE = { city: 'Boise', subdivision: 'Idaho', country: 'United States', countryCode: 'US' };
 const memberData = (extra = {}) => ({
   type: 'jobhub',
   jobPreferences: 'data roles',
@@ -753,13 +757,23 @@ export default [
   {
     name: 'member prep: the member\'s locationSnapshot is refreshed from its live data at run start, as a solo run does',
     async run() {
-      const data = memberData({ remoteResidences: { usa: 'Colorado' }, locationSnapshot: { searchLocation: { kind: 'place', text: 'Old' }, remoteResidences: {} } });
+      const data = memberData({ locationSnapshot: { searchLocation: { kind: 'place', text: 'Old' } } });
       const out = await prepareMemberRun(prepArgs(data, fakeApi()));
-      assert.deepEqual(out.memberPatch.locationSnapshot, {
-        searchLocation: getSearchLocation(data),
-        remoteResidences: normalizeRemoteResidences(data.remoteResidences),
-      });
+      assert.deepEqual(out.memberPatch.locationSnapshot, { searchLocation: getSearchLocation(data) });
       assert.notDeepEqual(out.memberPatch.locationSnapshot.searchLocation, data.locationSnapshot.searchLocation);
+    },
+  },
+  {
+    // The Board fingerprint folds the saved residence map in; a card saved before the
+    // residence inputs were removed must keep refreshing the very same bytes.
+    name: 'member prep: a legacy card that carries remote residences keeps its snapshot residences byte-identical',
+    async run() {
+      const data = memberData({ remoteResidences: { usa: { city: 'Denver', subdivision: 'Colorado' } }, locationSnapshot: { searchLocation: { kind: 'place', text: 'Old' }, remoteResidences: {} } });
+      const out = await prepareMemberRun(prepArgs(data, fakeApi()));
+      const saved = out.memberPatch.locationSnapshot.remoteResidences;
+      assert.equal(saved.usa.city, 'Denver');
+      assert.equal(saved.usa.country, 'United States');
+      assert.equal(saved.canada.countryCode, 'CA');
     },
   },
   {
@@ -1252,6 +1266,178 @@ export default [
       assert.equal(allSourcesFinishedText({ dice: { status: 'done' }, linkedin: { status: 'pending' } }), null);
       assert.equal(allSourcesFinishedText({ dice: { status: 'done' }, linkedin: { status: 'searching' } }), null);
       assert.ok(node.includes('allSourcesFinishedText(sourceProgress)'));
+    },
+  },
+  {
+    name: 'multi-location revert: a card that ever had several locations keeps tagging searchCountry; a never-converted card does not',
+    async run() {
+      const revertPrep = { jobPreferences: 'x', plan: { titles: ['X'] }, flatQueries: ['X'], canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' };
+      // Converted, then reverted to one location (extras empty, legacy code recorded).
+      for (const legacy of ['CA', 'US', '']) {
+        const reverted = memberData({
+          searchLocation: { city: 'Toronto', subdivision: 'ON', country: 'Canada', countryCode: 'CA' },
+          searchLocations: [], legacySearchCountry: legacy,
+        });
+        assert.equal(listCardPasses(reverted).length, 1);
+        assert.equal(cardTagsSearchCountry(reverted, 1), true, `legacy ${JSON.stringify(legacy)}`);
+        const admitted = admitCoordinatorMembers(['r1'], () => ({ data: reverted }));
+        assert.equal(admitted.ok, true, JSON.stringify(admitted));
+        assert.deepEqual(admitted.members.map(member => member.multiLocation), [true]);
+        const snapshot = buildMemberSnapshot({
+          memberId: 'r1', data: reverted, careerSnapshotId: A, prep: revertPrep, multiLocation: admitted.members[0].multiLocation,
+        }).snapshot;
+        assert.equal(snapshot.searchCountry, 'CA', 'the single remaining location is still tagged with its country');
+      }
+      // Never converted: untouched.
+      const never = memberData();
+      assert.equal(Object.hasOwn(never, 'legacySearchCountry'), false);
+      assert.equal(cardTagsSearchCountry(never, 1), false);
+      assert.equal(cardTagsSearchCountry(memberData({ legacySearchCountry: undefined }), 1), false);
+      assert.deepEqual(admitCoordinatorMembers(['n1'], () => ({ data: never })).members.map(member => member.multiLocation), [false]);
+      assert.equal(buildMemberSnapshot({ memberId: 'n1', data: never, careerSnapshotId: A, prep: revertPrep, multiLocation: false }).snapshot.searchCountry, null);
+    },
+  },
+  {
+    name: 'multi-location: admission expands a card into one member per location, single-location cards are unchanged',
+    async run() {
+      const extra = BOISE;
+      const multi = memberData({ searchLocations: [extra] });
+      const passes = listCardPasses(multi);
+      assert.equal(passes.length, 2);
+      const extraKey = passes[1].passKey;
+      const nodes = { c1: { data: multi }, s1: { data: memberData() } };
+      const admitted = admitCoordinatorMembers(['c1', 's1'], id => nodes[id]);
+      assert.equal(admitted.ok, true, JSON.stringify(admitted));
+      assert.deepEqual(admitted.members.map(member => member.memberId), ['c1', `c1#${extraKey}`, 's1']);
+      assert.deepEqual(admitted.members.map(member => member.multiLocation), [true, true, false]);
+      assert.deepEqual(admitted.members.map(member => member.passKey), [null, extraKey, null]);
+      assert.deepEqual(admitted.members.map(member => member.cardId), ['c1', 'c1', 's1']);
+      assert.deepEqual(admitted.members[2], {
+        memberId: 's1', cardId: 's1', passKey: null, data: nodes.s1.data, careerSnapshotId: A, multiLocation: false,
+      });
+      assert.equal(admitted.members[1].data.searchLocation.city, 'Boise');
+      assert.match(memberLabel(admitted.members[1].data), /Boise/);
+      assert.doesNotMatch(memberLabel(admitted.members[0].data), /Boise/);
+    },
+  },
+  {
+    name: 'multi-location: a pass with no runnable platform is skipped only while another pass is runnable',
+    async run() {
+      const multi = memberData({ searchLocations: [BOISE], enabledSourceIds: ['linkedin'] });
+      const ok = admitCoordinatorMembers(['c1'], () => ({ data: multi }));
+      assert.equal(ok.ok, true, JSON.stringify(ok));
+      assert.ok(ok.members.length >= 1);
+      const none = admitCoordinatorMembers(['c1'], () => ({ data: memberData({ searchLocations: [BOISE], enabledSourceIds: [] }) }));
+      assert.equal(none.ok, false);
+      assert.match(none.error, /has no job platform selected/);
+    },
+  },
+  {
+    name: 'multi-location: searchCountry is set only for multi-location members',
+    async run() {
+      const prep = { jobPreferences: 'x', plan: { titles: ['X'] }, flatQueries: ['X'], canonicalLocation: 'Boise, ID', canonicalCountry: 'United States' };
+      const usData = memberData({ searchLocation: { kind: 'place', text: 'Boise, ID' }, preferredLocation: 'Boise, ID' });
+      const solo = buildMemberSnapshot({ memberId: 'm1', data: usData, careerSnapshotId: A, prep });
+      assert.equal(solo.snapshot.searchCountry, null);
+      const multi = buildMemberSnapshot({ memberId: 'm1', data: usData, careerSnapshotId: A, prep, multiLocation: true });
+      assert.equal(multi.snapshot.searchCountry, multiLocationSearchCountry(getSearchLocation(usData)));
+    },
+  },
+  {
+    name: 'multi-location: a pass commit lands under passStates and the primary commit stays top-level, independently',
+    async run() {
+      const multi = memberData({ searchLocations: [BOISE] });
+      const extraKey = listCardPasses(multi)[1].passKey;
+      const nodes = { c1: { data: multi } };
+      const snapshots = [
+        { memberId: 'c1', careerSnapshotId: A, queries: ['q'], enabledSourceIds: ['linkedin'] },
+        { memberId: `c1#${extraKey}`, careerSnapshotId: A, queries: ['q'], enabledSourceIds: ['linkedin'] },
+      ];
+      const written = [];
+      const commit = (subset, completedAt) => commitMemberCoverage({
+        snapshots: subset, locals: [], completion: { collectionStartedAt: 1, collectionCompletedAt: completedAt }, fullCollection: true,
+        pending: { runId: 'r', collectionStartedAt: 1, collectionCompletedAt: completedAt, completedSourceIds: ['linkedin'] },
+        applyPatch: (cardId, fn) => {
+          assert.equal(cardId, 'c1', 'writes go through the card id');
+          const patch = fn(nodes[cardId]);
+          if (patch) { written.push(patch); nodes[cardId] = { data: { ...nodes[cardId].data, ...patch } }; }
+        },
+      });
+      assert.deepEqual(commit([snapshots[1]], 20), [`c1#${extraKey}`]);
+      assert.equal(written[0].lastCompletedRunAt, undefined, 'the pass commit never touches the card\'s top-level anchor');
+      assert.equal(written[0].passStates[extraKey].lastCompletedRunAt, 20);
+      assert.equal(nodes.c1.data.lastCompletedRunAt, undefined);
+      assert.deepEqual(commit([snapshots[0]], 10), ['c1']);
+      assert.equal(written[1].lastCompletedRunAt, 10);
+      assert.equal(written[1].passStates, undefined, 'the primary commit adds no pass state');
+      assert.equal(nodes.c1.data.passStates[extraKey].lastCompletedRunAt, 20, 'the pass keeps its own coverage');
+      assert.equal(nodes.c1.data.lastCompletedRunAt, 10);
+    },
+  },
+  {
+    name: 'multi-location: preference changes dedupe to card ids and old snapshots without searchCountry still resume',
+    async run() {
+      const snapshots = [
+        { memberId: 'c1', jobPreferences: 'a' },
+        { memberId: 'c1#us', jobPreferences: 'a' },
+        { memberId: 'c2', jobPreferences: 'b' },
+      ];
+      const seen = [];
+      const changed = changedPreferencesMemberIds(snapshots, (cardId) => { seen.push(cardId); return { jobPreferences: cardId === 'c2' ? 'b' : 'z' }; });
+      assert.deepEqual(changed, ['c1']);
+      assert.ok(seen.every(cardId => !cardId.includes('#')));
+      assert.deepEqual(frozenResumeMembers({ members: snapshots }, null), snapshots);
+      assert.equal('searchCountry' in snapshots[0], false);
+    },
+  },
+  {
+    name: 'multi-location: a pass hand-off is noted and settled on its own member, never on pass 0',
+    async run() {
+      const windowsFor = memberId => ({ memberId, ...memberSearchWindows({ memberId, data: { enabledSourceIds: ['linkedin'], preferredLocation: 'Austin, TX', canonicalLocation: 'Austin, TX' }, now: new Date('2026-06-10T15:00:00Z'), sourceIds: ['linkedin'] }) });
+      const frozen = ['card', 'card#ca', 'solo'].map(windowsFor);
+      const marker = buildPreSearchMarker({ coordinatorId: 'co', runId: 'job-search-1', startedAt: 1781103600000, profileFingerprint: FP, members: frozen });
+      assert.ok(marker);
+      const noted = notePendingStep(marker, { runId: 'job-search-1', memberId: 'card#ca', task: 'job-preferences', stepKey: 'k' });
+      assert.deepEqual(noted.members['card#ca'].pending, { task: 'job-preferences', stepKey: 'k' });
+      assert.equal(noted.members.card.pending, null, 'pass 0 keeps no hand-off');
+      const both = notePendingStep(noted, { runId: 'job-search-1', memberId: 'card', task: 't', stepKey: 's' });
+      const settled = settlePendingStep(both, { runId: 'job-search-1', memberId: 'card#ca' });
+      assert.equal(settled.members['card#ca'].pending, null);
+      assert.deepEqual(settled.members.card.pending, { task: 't', stepKey: 's' }, 'settling the pass leaves pass 0 pending');
+      assert.equal(settlePendingStep(settled, { runId: 'job-search-1', memberId: 'card' }), null);
+    },
+  },
+  {
+    name: 'multi-location: a cancel by card id finds composite members; a different card does not',
+    async run() {
+      const marker = buildPreSearchMarker({
+        coordinatorId: 'co', runId: 'r', startedAt: 1781103600000,
+        members: [{ memberId: 'card#ca', ...memberSearchWindows({ memberId: 'card#ca', data: { enabledSourceIds: ['linkedin'], preferredLocation: 'Austin, TX', canonicalLocation: 'Austin, TX' }, now: new Date('2026-06-10T15:00:00Z'), sourceIds: ['linkedin'] }) }],
+      });
+      assert.equal(markerHasCardMember(marker, 'card'), true);
+      assert.equal(markerHasCardMember(marker, 'other'), false);
+      assert.equal(markerHasCardMember(marker, 'card#ca'), false);
+      assert.equal(markerHasCardMember(null, 'card'), false);
+    },
+  },
+  {
+    name: 'multi-location: the run summary counts cards, not members',
+    async run() {
+      assert.equal(countMemberCards([{ memberId: 'card' }, { memberId: 'card#ca' }, { memberId: 'solo' }]), 2);
+      assert.equal(countMemberCards([{ memberId: 'solo' }]), 1);
+      assert.equal(countMemberCards(undefined), 0);
+    },
+  },
+  {
+    name: 'multi-location: resume helpers never look a composite id up as a node',
+    async run() {
+      const members = [{ memberId: 'c1', jobPreferences: 'a' }, { memberId: 'c1#ca', jobPreferences: 'a' }];
+      const lookup = (cardId) => {
+        if (cardId.includes('#')) throw new Error(`getNode called with ${cardId}`);
+        return { jobPreferences: 'a' };
+      };
+      assert.deepEqual(changedPreferencesMemberIds(members, lookup), []);
+      assert.deepEqual(frozenResumeMembers({ members }, null), members);
     },
   },
 ];

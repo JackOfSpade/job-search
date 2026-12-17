@@ -2,6 +2,7 @@ import { filterAppliedListings } from '../../../../../shared/src/utils/applicati
 import { describeJobCollectionLimits, normalizeJobCollectionLimits, resolveJobsPerPlatform } from '../../../../../shared/src/utils/jobCollectionLimits.js';
 import { collectionScopeCaveatsFromCompletedManifestSources, collectionScopeCaveatsFromSourceResults, hydrateCollectionScopeCaveatsIntoSourceResults } from '../../../../../shared/src/utils/jobCollectionScopeCaveats.js';
 import { sourceJobKey } from '../../../../../shared/src/utils/jobIdentity.js';
+import { splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 import { resumedFinishedSourceProgressEvents } from './resumedSourceProgress.js';
 import { filterNonEnglishJobsInSlices, summarizeJobLanguages } from '../../../../../shared/src/utils/jobLanguage.js';
 import { noteMainStep } from '../../../../../shared/electron/ipc/perfDiagnostics.js';
@@ -1602,11 +1603,16 @@ export function registerSearchHandlers(ctx) {
       // A Coordinator's members cannot run on their own while attached, so their
       // own earlier receipts are finalized here. Receipts from Coordinator runs
       // (any run id that is not the member's own) are dropped, not written.
+      // Displayed-run history is keyed by the card's node id; pass members share their card's.
+      const finalizedCardIds = new Set();
       for (const member of memberCtx.members) {
-        await finalizeDisplayedJobsHistory(canvasFilePath, member.memberId, {
+        const memberCardId = splitPassMemberId(member.memberId).cardId;
+        if (finalizedCardIds.has(memberCardId)) continue;
+        finalizedCardIds.add(memberCardId);
+        await finalizeDisplayedJobsHistory(canvasFilePath, memberCardId, {
           excludeRunId: null,
-          // Run ids are `${nodeId}-${startedAt}`: the member's own runs keep its id as prefix.
-          discardRun: runId => !String(runId || '').startsWith(`${member.memberId}-`),
+          // Run ids are `${nodeId}-${startedAt}`: the card's own runs keep its id as prefix.
+          discardRun: runId => !String(runId || '').startsWith(`${memberCardId}-`),
         });
       }
       return finalized;

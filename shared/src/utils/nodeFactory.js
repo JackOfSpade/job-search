@@ -6,7 +6,6 @@
 import { generateId } from './idGenerator.js';
 import { safeClone } from './navigationUtils.js';
 import { JOB_COLLECTION_LIMITS_DEFAULT } from './jobCollectionLimits.js';
-import { readLastRemoteResidences } from './jobSearchLocations.js';
 import {
   JOBBOARD_TRANSIENT_KEYS,
   TRANSIENT_PROCESSING_HUB_STATES,
@@ -68,14 +67,12 @@ function createGroupNode(position) {
 function createJobSearchNode(position, extra = {}) {
   return {
     id: generateId(), type: 'jobhub', position,
-    // Only remote residences are carried into a new module. Search scope,
-    // target role, platforms, limits, and every other setting retain factory
-    // defaults so one search cannot silently steer the next.
+    // Search scope, target role, platforms, limits, and every other setting
+    // retain factory defaults so one search cannot silently steer the next.
     data: {
       hubState: 'empty',
       collectionLimits: { ...JOB_COLLECTION_LIMITS_DEFAULT },
       searchLocation: { city: '', subdivision: '', country: '', countryCode: null },
-      remoteResidences: readLastRemoteResidences(),
       ...extra,
     },
   };

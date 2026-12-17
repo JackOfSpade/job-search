@@ -84,6 +84,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sourceJobKey } from '../../src/utils/jobIdentity.js';
+import { countryKeySuffix } from '../../src/nodes/jobboard/mergeJobs.js';
 import { listingContentText, listingHasText } from '../../src/utils/listingContent.js';
 import { folderStateFileIn, jobStreamsStore, parseFolderTail } from '../bigquery/bigQueryFolderPaths.js';
 
@@ -203,7 +204,7 @@ export function jobListingStreamDay(at) {
  */
 export function jobListingStreamKeyFor(job) {
   const key = sourceJobKey(job);
-  return typeof key === 'string' && key ? key : null;
+  return typeof key === 'string' && key ? `${key}${countryKeySuffix(job)}` : null;
 }
 
 /** The position a new reader starts from: the beginning of everything kept. */

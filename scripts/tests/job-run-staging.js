@@ -3660,7 +3660,7 @@ export default [
         && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
       'JobSearchDoneState.jsx must accept resolvedRoles/resolvedRolesMeta while leaving its completed-state Search Preferences editable');
       // The non-preferences settings remain frozen for re-scan consistency.
-      assert(done.includes('remoteResidences={remoteResidences}\n            setRemoteResidence={setRemoteResidence}\n            compact\n            disabled={settingsFrozen}')
+      assert(done.includes('searchLocations={searchLocations}\n            setSearchLocations={setSearchLocations}\n            compact\n            disabled={settingsFrozen}')
         && done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}')
         && done.includes('searchLocation={searchLocation}\n            disabled={settingsFrozen}'),
       'JobSearchDoneState.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Preferences');
@@ -3786,8 +3786,8 @@ export default [
       assert(search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}'
         + '\n                    // settingsFrozen is PERMANENT (roles locked on the first run,\n                    // taking every setting below with them) — distinct from\n                    // controlsLocked\'s transient "busy right now". Reusing the\n                    // same disabled styling here is deliberate: it reads as\n                    // intentionally locked, not merely temporarily busy.\n                    disabled={controlsLocked || settingsFrozen}'),
       '[setting 1/6 — Search Preferences] JobSearchNode.jsx textarea must disable on controlsLocked || settingsFrozen');
-      assert(search.includes('remoteResidences={remoteResidences}\n                  setRemoteResidence={setRemoteResidence}\n                  disabled={controlsLocked || settingsFrozen}'),
-      '[settings 2+3/6 — Search location + Remote salary residences, one <JobSearchLocationFields> instance] JobSearchNode.jsx must disable it on controlsLocked || settingsFrozen');
+      assert(search.includes('searchLocations={searchLocations}\n                  setSearchLocations={setSearchLocations}\n                  disabled={controlsLocked || settingsFrozen}'),
+      '[settings 2+3/6 — Search locations, one <JobSearchLocationFields> instance] JobSearchNode.jsx must disable it on controlsLocked || settingsFrozen');
       assert(search.includes('setCollectionLimits={setCollectionLimits}\n                    disabled={settingsFrozen}'),
       '[settings 4+5/6 — Jobs/platform + Browser pages/search, one <JobCollectionLimitsControl> instance] JobSearchNode.jsx must disable it on settingsFrozen');
       assert(search.includes('searchLocation={searchLocation}\n                    disabled={settingsFrozen}\n                  />\n                )}'),
@@ -3800,8 +3800,8 @@ export default [
       assert(donePreferencesStart >= 0 && donePreferencesEnd > donePreferencesStart
         && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
       '[setting 1/6 — Search Preferences] JobSearchDoneState.jsx textarea stays editable for saved-job re-evaluation');
-      assert(done.includes('remoteResidences={remoteResidences}\n            setRemoteResidence={setRemoteResidence}\n            compact\n            disabled={settingsFrozen}'),
-      '[settings 2+3/6 — Search location + Remote salary residences, one <JobSearchLocationFields> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
+      assert(done.includes('searchLocations={searchLocations}\n            setSearchLocations={setSearchLocations}\n            compact\n            disabled={settingsFrozen}'),
+      '[settings 2+3/6 — Search locations, one <JobSearchLocationFields> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
       assert(done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}'),
       '[settings 4+5/6 — Jobs/platform + Browser pages/search, one <JobCollectionLimitsControl> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
       const donePlatformControlStart = done.indexOf('<JobPlatformSelectionControl');
@@ -5894,7 +5894,8 @@ export default [
         { wrote: '', setting: 'searchLocation', resolution: 'Missing wrote text, should be dropped.' },
         { wrote: 'missing resolution', setting: 'enabledSourceIds', resolution: '' },
         { setting: 'collectionLimits', resolution: 'Entirely missing wrote key, should be dropped.' },
-        { wrote: 'good two', setting: 'remoteResidences', resolution: 'Use Remote salary residences instead.' },
+        { wrote: 'good two', setting: 'collectionLimits', resolution: 'Use the Jobs / platform control instead.' },
+        { wrote: 'retired setting from an old canvas', setting: 'remoteResidences', resolution: 'The residence input no longer exists, so this must be dropped.' },
       ];
       let mixedThrew = false;
       let mixedResult = null;
@@ -5958,10 +5959,10 @@ export default [
       };
       const validPlan = {
         ...base,
-        settingConflicts: [{ wrote: 'REMOTE: must pay Bay Area rate', setting: 'remoteResidences', resolution: 'Set Remote salary residences instead of writing it in the preferences.' }],
+        settingConflicts: [{ wrote: 'Only Indeed', setting: 'enabledSourceIds', resolution: 'Use the Job platforms checkboxes instead of writing it in the preferences.' }],
       };
       const validated = validateJobPreferencePlanSubmission(validPlan);
-      assert(validated.settingConflicts.length === 1 && validated.settingConflicts[0].setting === 'remoteResidences',
+      assert(validated.settingConflicts.length === 1 && validated.settingConflicts[0].setting === 'enabledSourceIds',
         `a plan with a valid settingConflicts array must pass validation and survive intact, got ${JSON.stringify(validated.settingConflicts)}`);
 
       let nonArrayRejected = false;

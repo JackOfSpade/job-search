@@ -17,7 +17,6 @@ import {
   resolveCompensationMarketCurrency,
   resolveCompensationLocation,
   classifyCompensationLocationGap,
-  compensationResidencesForJob,
   canonicalizeCompensationLocation,
   compensationCohortKey,
   selectCompensationExperienceYears,
@@ -31,7 +30,6 @@ import {
 } from '../../shared/electron/ipc/jobCompensation.js';
 import { ROLE_FAMILY_HANDOFF_BATCH_SIZE, COMPENSATION_COHORT_HANDOFF_BATCH_SIZE } from '../../apps/job-board/electron/ipc/jobCompensationPlanning.js';
 import { COMPENSATION_ASSESSMENT_BASE_TOKENS, COMPENSATION_ASSESSMENT_PER_COHORT_TOKENS, COMPENSATION_ASSESSMENT_PER_ROW_TOKENS, BATCH_OUTPUT_TOKEN_BUDGET, MAX_COMPENSATION_COHORTS_PER_ASSESSMENT, MAX_COMPENSATION_ROWS_PER_ASSESSMENT_COHORT, MAX_ROLE_FAMILIES_PER_ASSESSMENT } from '../../shared/electron/ipc/resultCaps.js';
-import { normalizeRemoteResidences } from '../../shared/src/utils/jobSearchLocations.js';
 import { JOB_COMPENSATION_EVIDENCE_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_BATCH_SCHEMA, ROLE_FAMILY_EXPERIENCE_BANDS_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
 
 export default [{
@@ -1414,21 +1412,44 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
     assert(locationFallbackCurrency.currency === 'CAD' && locationFallbackCurrency.inferredFromLocation
       && explicitListingCurrency.currency === 'USD' && !explicitListingCurrency.inferredFromLocation,
     'an explicit listing currency wins, while absent or ambiguous currency falls back to the job location currency');
-    const loc = resolveCompensationLocation({}, { workMode: 'remote', remoteRegion: 'canada' }, { canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } });
-    assert(loc?.display === 'Toronto, Ontario, Canada', 'remote Canada work uses Canada residence');
+    const ontarioHq = { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' };
+    const loc = resolveCompensationLocation({ companyHeadquarters: ontarioHq }, { workMode: 'remote', remoteRegion: 'canada' });
+    assert(loc?.display === 'Ontario, Canada' && loc.kind === 'remote_company_location' && loc.level === 'state' && !loc.city && loc.provisional === false,
+      `remote Canada work uses the company headquarters state/province, got ${JSON.stringify(loc)}`);
     const inferredRemote = resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
+      { remote: true, location: 'Remote', companyHeadquarters: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
       { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: 'United States' },
+    );
+    assert(inferredRemote?.display === 'Colorado, United States' && inferredRemote.kind === 'remote_company_location',
+      'a remote job with a stated permitted country still resolves at the company headquarters state');
+    const worldwideCanadianRemote = resolveCompensationLocation(
+      { remote: true, location: 'Remote', companyHeadquarters: ontarioHq },
+      { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'worldwide' },
+    );
+    assert(worldwideCanadianRemote?.display === 'Ontario, Canada',
+      'a worldwide remote role resolves at the company headquarters, whatever the posting region');
+    const savedOnly = resolveCompensationLocation(
+      { remote: true, location: 'Remote' },
+      { workMode: 'remote', remoteRegion: 'usa' },
       { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
     );
-    assert(inferredRemote?.display === 'Denver, Colorado, United States', 'an explicit permitted country repairs an unknown remote-region classification');
-    const worldwideCanadianRemote = resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
-      { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'worldwide' },
-      { other: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-    );
-    assert(worldwideCanadianRemote?.display === 'Toronto, Ontario, Canada',
-      'a worldwide outside-region remote role may use a Canadian residence for compensation');
+    assert(savedOnly === null, 'saved remote residences are ignored: without a headquarters a remote job has no comparison location');
+    for (const [label, companyHeadquarters] of [
+      ['a missing headquarters', undefined],
+      ['a headquarters without a state/province', { country: 'Canada' }],
+      ['a headquarters without a country', { subdivision: 'Ontario' }],
+      ['a headquarters with a country conflict', { subdivision: 'Ontario', country: 'Canada', countryConflict: true }],
+    ]) {
+      const remoteJob = { remote: true, location: 'Remote', companyHeadquarters };
+      assert(resolveCompensationLocation(remoteJob, { workMode: 'remote' }) === null
+        && classifyCompensationLocationGap(remoteJob, { workMode: 'remote' }) === 'fixable',
+      `${label} yields no location and a fixable gap`);
+    }
+    assert(classifyCompensationLocationGap({ remote: true, location: 'Remote', companyHeadquarters: ontarioHq }, { workMode: 'remote' }) === null,
+      'a resolved headquarters leaves no gap');
+    assert(resolveCompensationLocation({ location: 'Austin, Texas, United States', companyHeadquarters: ontarioHq }, { workMode: 'onsite' })?.kind === 'job_location'
+      && resolveCompensationLocation({ location: 'Austin, Texas, United States', companyHeadquarters: ontarioHq }, { workMode: 'onsite' }).display === 'Austin, Texas, United States',
+    'a non-remote job ignores the headquarters and keeps its own location');
     // Glassdoor.ca gives a city alone. Its "$" is read as CAD only when the
     // listing is on glassdoor.ca AND its Job Search was for Canada.
     {
@@ -1452,44 +1473,32 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
       assert(read({ ...gd, salary: 'US$126K - US$163K' }).currency === 'USD' && !read({ ...gd, salary: 'US$126K - US$163K' }).currencyBasisNote,
         'a stated currency always wins');
     }
-    const originScopedResidence = compensationResidencesForJob(
-      { compensationRemoteResidences: { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } } },
-      { usa: { city: 'Austin', subdivision: 'Texas', country: 'United States' } },
-    );
     assert(resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
+      { remote: true, location: 'Remote', companyHeadquarters: { subdivision: 'Colorado', country: 'United States' } },
       { workMode: 'remote', remoteRegion: 'usa' },
-      originScopedResidence,
-    )?.display === 'Denver, Colorado, United States',
-    'a board job uses its transient origin-hub residence before a board-level fallback');
-    const conflictingRemoteResidence = normalizeRemoteResidences({
-      other: { city: 'Toronto', subdivision: 'Ontario', country: 'United States' },
-    });
-    assert(conflictingRemoteResidence.other.countryConflict, 'the compensation fixture carries a deterministic residence conflict');
+    )?.display === 'Colorado, United States',
+    'a board job resolves at the company headquarters');
     assert(resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
+      { remote: true, location: 'Remote', companyHeadquarters: { subdivision: 'Ontario', country: 'United States', countryConflict: true } },
       { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'worldwide' },
-      conflictingRemoteResidence,
-    ) === null, 'a selected conflicting residence remains unavailable for salary comparison');
+    ) === null, 'a conflicting headquarters remains unavailable for salary comparison');
     assert(resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
+      { remote: true, location: 'Remote', companyHeadquarters: { subdivision: 'Ontario', country: 'Canada' } },
       { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'Germany' },
-      { other: { city: 'London', subdivision: 'England', country: 'United Kingdom' } },
-    ) === null, 'an incompatible other-country residence must stay uncertain');
+    )?.display === 'Ontario, Canada',
+    'the headquarters place decides even when the posting names another permitted country');
     const contradictoryRemote = resolveCompensationLocation(
-      { remote: true, location: 'Remote' },
+      { remote: true, location: 'Remote', companyHeadquarters: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
       { workMode: 'onsite', remoteRegion: 'usa' },
-      { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
     );
-    assert(contradictoryRemote?.display === 'Denver, Colorado, United States'
-      && contradictoryRemote.level === 'city',
-    'affirmative scraped remote evidence overrides contradictory onsite context and uses the saved residence');
+    assert(contradictoryRemote?.display === 'Colorado, United States'
+      && contradictoryRemote.level === 'state',
+    'affirmative scraped remote evidence overrides contradictory onsite context and uses the headquarters state');
     assert(resolveCompensationLocation(
-      { location: 'Toronto, ON (Remote)' },
+      { location: 'Toronto, ON (Remote)', companyHeadquarters: { subdivision: 'Colorado', country: 'United States' } },
       { workMode: 'onsite', remoteRegion: 'usa' },
-      { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
-    )?.display === 'Denver, Colorado, United States',
-    'a compact location with an explicit remote marker uses the residence even when context says onsite');
+    )?.display === 'Colorado, United States',
+    'a compact location with an explicit remote marker uses the headquarters even when context says onsite');
     assert(resolveCompensationLocation(
       { location: 'Austin, TX', snippet: 'Remote work is not available for this onsite position.' },
       { workMode: 'unknown', remoteRegion: 'usa' },
@@ -1530,55 +1539,30 @@ Model prose happens to mention https://prose.example.test/untrusted.`);
       assert(resolveCompensationLocation({ location: placeholder }, { workMode: 'onsite' }) === null,
         `${placeholder} cannot become a fake country or city cohort`);
     }
-    assert(resolveCompensationLocation(
-      { location: 'Remote - Canada' },
-      { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: '' },
-      { canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-    )?.value === 'Toronto, Ontario, Canada',
-    'an explicit raw remote-country marker repairs an otherwise unknown remote restriction');
-    assert(resolveCompensationLocation(
-      { location: 'Remote, U.S.' },
-      { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: '' },
-      { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
-    )?.value === 'Denver, Colorado, United States',
-    'U.S. aliases in raw remote locations select the U.S. residence');
-    assert(resolveCompensationLocation(
-      { location: 'Remote' },
-      { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: '' },
-      { canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-    ) === null,
-    'a bare Remote listing stays unavailable without a structured or raw country restriction');
-    assert(resolveCompensationLocation(
-      { location: 'Remote - Canada' },
-      { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'UK' },
-      { other: { city: 'London', subdivision: 'England', country: 'United Kingdom' } },
-    )?.country === 'United Kingdom',
-    'structured UK restrictions override contradictory raw location hints and normalize country aliases');
-    const establishedOtherRegion = resolveCompensationLocation(
-      { location: 'Denver, CO, United States' },
-      { workMode: 'remote', remoteRegion: 'other', remoteCountry: '' },
-      { other: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-    );
-    assert(establishedOtherRegion?.display === 'Toronto, Ontario, Canada' && !establishedOtherRegion.basis,
-      'an established broader remote region must not be narrowed by a board city in another country');
-    const provisionalRemote = resolveCompensationLocation(
-      { location: 'Tampa, FL, United States' },
-      { workMode: 'remote', remoteRegion: 'unknown', remoteCountry: '' },
-      { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
-    );
-    assert(classifyCompensationLocationGap(
-      { location: 'Tampa, FL, United States' },
-      { workMode: 'remote', remoteRegion: 'unknown' },
-      { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
-    ) === null, 'a usable provisional market must not require another employer-location lookup');
-    assert(provisionalRemote?.display === 'Denver, Colorado, United States'
-      && provisionalRemote.basis === 'listing-country-residence-estimate',
-      'a city listing can select a provisional same-country remote salary market with explicit provenance');
-    assert(resolveCompensationLocation(
-      { location: 'Tampa, FL, United States' },
-      { workMode: 'remote', remoteRegion: 'unknown' },
-      { canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-    ) === null, 'a missing same-country residence must not select a different-country estimate');
+    const coHq = { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' };
+    const usHq = { city: 'Denver', subdivision: 'Colorado', country: 'United States' };
+    const unknownCtx = { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: '' };
+    assert(resolveCompensationLocation({ location: 'Remote - Canada', companyHeadquarters: coHq }, unknownCtx)?.value === 'Ontario, Canada',
+      'a raw remote-country marker listing resolves at the company headquarters state/province');
+    assert(resolveCompensationLocation({ location: 'Remote, U.S.', companyHeadquarters: usHq }, unknownCtx)?.value === 'Colorado, United States',
+      'U.S. alias remote locations resolve at the company headquarters state');
+    assert(resolveCompensationLocation({ location: 'Remote - Canada' }, unknownCtx, { canada: coHq }) === null,
+      'a remote listing with only a saved residence and no headquarters stays unavailable');
+    assert(resolveCompensationLocation({ location: 'Remote' }, unknownCtx, { canada: coHq }) === null,
+      'a bare Remote listing stays unavailable without a company headquarters');
+    assert(resolveCompensationLocation({ location: 'Remote - Canada', companyHeadquarters: { subdivision: 'England', country: 'UK' } },
+      { workMode: 'remote', remoteRegion: 'other', remoteCountry: 'UK' })?.country === 'United Kingdom',
+    'headquarters country aliases are normalized');
+    assert(resolveCompensationLocation({ location: 'Denver, CO, United States', companyHeadquarters: coHq },
+      { workMode: 'remote', remoteRegion: 'other', remoteCountry: '' })?.display === 'Ontario, Canada',
+    'a remote job is compared at its company headquarters, not the board city');
+    const tampaRemote = { location: 'Tampa, FL, United States' };
+    assert(classifyCompensationLocationGap(tampaRemote, { workMode: 'remote', remoteRegion: 'unknown' }) === 'fixable'
+      && classifyCompensationLocationGap({ ...tampaRemote, companyHeadquarters: usHq }, { workMode: 'remote', remoteRegion: 'unknown' }) === null,
+    'a context-remote job needs a headquarters and is then resolved');
+    const hqResolved = resolveCompensationLocation({ ...tampaRemote, companyHeadquarters: usHq }, { workMode: 'remote', remoteRegion: 'unknown' });
+    assert(hqResolved?.display === 'Colorado, United States' && !hqResolved.basis && hqResolved.kind === 'remote_company_location',
+      'a remote salary market carries the headquarters kind and no provisional basis');
     const cohortCommon = { job: { title: 'Senior Designer' }, location: loc, offer: canadian, context: { seniority: 'senior' } };
     const roleBands = [
       { label: 'Entry (0–2 years)', minYears: 0, maxYears: 2 },

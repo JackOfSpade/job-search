@@ -52,6 +52,10 @@ export function JobBoardDoneState({
   sourceFilter = null,
   toggleSourceFilter,
   sourceCounts = {},
+  // Country filter
+  countryFilter = null,
+  toggleCountryFilter,
+  countryCounts = {},
   // Review bucket: unscored placeholders and scores the evidence-gap rule
   // pulled from above the slider to below it stay visible unless switched off.
   showReviewCards = true,
@@ -107,8 +111,10 @@ export function JobBoardDoneState({
   const sliderUsable = scoreRangeMax > scoreRangeMin;
   const sliderActive = sliderUsable && scoreThreshold > scoreRangeMin;
   const reviewCardsHidden = showReviewCards === false;
-  const hasActiveFilters = sliderActive || sourceFilter || reviewCardsHidden;
+  const hasActiveFilters = sliderActive || sourceFilter || countryFilter || reviewCardsHidden;
   const sources = Object.keys(sourceCounts || {}).sort();
+  const COUNTRY_LABELS = { US: 'USA', CA: 'Canada' };
+  const countries = ['US', 'CA'].filter((code) => countryCounts?.[code] > 0);
 
   return (
     <div className="flex flex-col items-center py-5 px-3 w-full gap-1">
@@ -268,6 +274,16 @@ export function JobBoardDoneState({
             )}
           </span>
         )}
+        {!stale && countryFilter && (
+          <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-400/80 text-[9px]">
+            {COUNTRY_LABELS[countryFilter] || countryFilter}
+            {!locked && (
+              <button onClick={() => toggleCountryFilter?.(countryFilter)} onPointerDown={(e) => e.stopPropagation()}>
+                <X size={8} />
+              </button>
+            )}
+          </span>
+        )}
         {!stale && sliderActive && (
           <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/10 text-white/50 text-[9px]">
             Hiring fit ≥{scoreThreshold}/100
@@ -404,6 +420,28 @@ export function JobBoardDoneState({
                     }`}
                   >
                     {JOB_SOURCE_BY_ID[sid]?.name || sid} ({sourceCounts[sid]})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {countries.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-white/40 text-[10px]">Country</span>
+              <div className="flex flex-wrap gap-1">
+                {countries.map((code) => (
+                  <button
+                    key={code}
+                    onClick={() => toggleCountryFilter?.(code)}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className={`px-1.5 py-0.5 rounded-full text-[9px] transition-colors border ${
+                      countryFilter === code
+                        ? 'bg-blue-500/20 text-blue-400/90 border-blue-500/30'
+                        : 'bg-white/5 text-white/40 border-white/10 hover:bg-white/10 hover:text-white/70'
+                    }`}
+                  >
+                    {COUNTRY_LABELS[code]} ({countryCounts[code]})
                   </button>
                 ))}
               </div>

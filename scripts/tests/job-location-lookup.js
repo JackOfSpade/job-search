@@ -26,7 +26,11 @@ import {
 } from '../../apps/job-board/electron/ipc/jobLocationLookup.js';
 import { classifyOfficialSourceHost } from '../../shared/electron/ipc/officialSourceHosts.js';
 
-const residences = { usa: { country: 'United States', city: 'Austin', subdivision: 'TX' }, canada: { country: 'Canada', city: 'Toronto', subdivision: 'ON' } };
+
+const hq = {
+  usa: { city: 'Austin', subdivision: 'Texas', country: 'United States' },
+  canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' },
+};
 
 function job(overrides = {}) {
   return {
@@ -51,6 +55,17 @@ const FOUND = {
   'work mode': 'onsite',
   'remote country restriction': 'none',
   'evidence quote': 'Location: Toronto, ON, Canada',
+};
+
+const HQ_FOUND = {
+  result: 'FOUND',
+  'source url': 'https://boards.greenhouse.io/acmerobotics/about',
+  'posting title': 'About Acme Robotics',
+  company: 'Acme Robotics Inc.',
+  location: 'Austin, Texas, United States',
+  'work mode': 'unknown',
+  'remote country restriction': 'none',
+  'evidence quote': 'Acme Robotics is headquartered in Austin, Texas, United States.',
 };
 
 function section(id, fields) {
@@ -78,11 +93,13 @@ export default [{
       ['bare hybrid', job({ location: 'Hybrid' }), ctx(), 'fixable'],
       ['resolvable city', job({ location: 'Toronto, ON, Canada' }), ctx(), null],
       ['bare Remote, no region', job({ location: 'Remote' }), ctx(), 'fixable'],
-      ['Remote with a stated country but no saved residence', job({ location: 'Remote - Germany' }), ctx(), 'residence'],
-      ['scorer-stated remote with a US region and no US residence', job({ location: '' }), ctx({ workMode: 'remote', remoteRegion: 'usa' }), 'residence'],
+      ['Remote with a stated country but no company headquarters', job({ location: 'Remote - Germany' }), ctx(), 'fixable'],
+      ['scorer-stated remote with a US region and no company headquarters', job({ location: '' }), ctx({ workMode: 'remote', remoteRegion: 'usa' }), 'fixable'],
+      ['Remote with a stated country and a validated headquarters', job({ location: 'Remote - Germany', companyHeadquarters: hq.usa }), ctx(), null],
+      ['scorer-stated remote with a US region and a validated headquarters', job({ location: '', companyHeadquarters: hq.usa }), ctx({ workMode: 'remote', remoteRegion: 'usa' }), null],
     ];
     for (const [label, j, c, want] of cases) {
-      const got = classifyCompensationLocationGap(j, c, label.includes('no saved residence') || label.includes('no US residence') ? {} : residences);
+      const got = classifyCompensationLocationGap(j, c);
       assert(got === want, `${label}: expected ${want}, got ${got}`);
     }
     return { cases: cases.length };
@@ -204,19 +221,42 @@ export default [{
   run: () => {
     const j = job();
     const context = { workMode: 'unknown', remoteRegion: 'unknown', remoteCountry: '' };
-    assert(resolveCompensationLocation(j, context, residences) === null, 'the scraped placeholder resolves to nothing on its own');
+    assert(resolveCompensationLocation(j, context) === null, 'the scraped placeholder resolves to nothing on its own');
     const verdict = evaluateLookupRow(rowFor(), j);
     const shadow = applyLookedUpLocation(j, context, verdict.found);
-    const location = resolveCompensationLocation(shadow.job, shadow.context, residences);
+    const location = resolveCompensationLocation(shadow.job, shadow.context);
     assert(location?.city === 'Toronto' && location.level === 'city', `the posting's city becomes the comparison location, got ${JSON.stringify(location)}`);
     assert(j.location === 'Multiple Locations' && context.workMode === 'unknown', 'the originals are untouched');
 
-    const remoteVerdict = evaluateLookupRow(rowFor({ 'work mode': 'remote', location: 'Remote - Canada', 'remote country restriction': 'Canada', 'evidence quote': 'Remote within Canada' }), j);
     const remoteJob = job({ location: 'Remote' });
-    const remoteShadow = applyLookedUpLocation(remoteJob, { workMode: 'unknown', remoteRegion: 'unknown' }, remoteVerdict.found);
-    const remoteLocation = resolveCompensationLocation(remoteShadow.job, remoteShadow.context, residences);
-    assert(remoteLocation?.kind === 'remote_canada_residence', `a Canada-restricted remote posting maps to the saved Canada residence, got ${JSON.stringify(remoteLocation)}`);
-    assert(resolveCompensationLocation(remoteShadow.job, remoteShadow.context, {}) === null, 'with no saved residence a remote posting still falls back honestly');
+    const remoteRequest = buildJobLocationLookupRequest(remoteJob);
+    assert(remoteRequest.headquarters === true && buildJobLocationLookupRequest(j).headquarters === undefined,
+      'only a remote listing becomes a headquarters request');
+    const hqRow = rowFor({
+      'source url': 'https://boards.greenhouse.io/acmerobotics/about', 'posting title': 'About Acme Robotics',
+      location: 'Austin, Texas, United States', 'work mode': 'unknown', 'evidence quote': 'Acme Robotics is headquartered in Austin, Texas, United States.',
+    });
+    const hqVerdict = evaluateLookupRow(hqRow, remoteJob, { headquarters: true });
+    assert(hqVerdict.ok && hqVerdict.found.headquarters.subdivision === 'Texas' && hqVerdict.found.headquarters.country === 'United States',
+      `a headquarters row with state and country in the quote is accepted, got ${JSON.stringify(hqVerdict)}`);
+    const remoteShadow = applyLookedUpLocation(remoteJob, { workMode: 'unknown', remoteRegion: 'unknown' }, hqVerdict.found);
+    const remoteLocation = resolveCompensationLocation(remoteShadow.job, remoteShadow.context);
+    assert(remoteLocation?.kind === 'remote_company_location' && remoteLocation.display === 'Texas, United States' && !remoteLocation.city,
+      `a remote posting resolves at the validated headquarters state, got ${JSON.stringify(remoteLocation)}`);
+    assert(!('companyHeadquarters' in remoteJob) && resolveCompensationLocation(remoteJob, { workMode: 'unknown' }) === null,
+      'the headquarters lives only on the copy; saved residences never resolve a remote job');
+    const sameRowNotHq = evaluateLookupRow(hqRow, remoteJob);
+    assert(!sameRowNotHq.ok && sameRowNotHq.reason === 'TITLE_MISMATCH', 'the title waiver applies only to headquarters requests');
+    const weakQuote = evaluateLookupRow({ ...hqRow, evidenceQuote: 'Acme Robotics is headquartered in the United States.' }, remoteJob, { headquarters: true });
+    assert(!weakQuote.ok && weakQuote.reason === 'EVIDENCE_DOES_NOT_STATE_LOCATION', 'a headquarters quote lacking the state is dropped');
+    const noCountryQuote = evaluateLookupRow({ ...hqRow, evidenceQuote: 'Acme Robotics is headquartered in Austin, Texas.' }, remoteJob, { headquarters: true });
+    assert(!noCountryQuote.ok && noCountryQuote.reason === 'EVIDENCE_DOES_NOT_STATE_LOCATION', 'a headquarters quote lacking the country is dropped');
+    const noState = evaluateLookupRow({ ...hqRow, location: 'United States', evidenceQuote: 'Acme Robotics is based in the United States.' }, remoteJob, { headquarters: true });
+    assert(!noState.ok && noState.reason === 'HEADQUARTERS_INCOMPLETE', 'a headquarters with no state/province is dropped');
+    const boardHq = evaluateLookupRow({ ...hqRow, sourceUrl: 'https://www.linkedin.com/company/acme' }, remoteJob, { headquarters: true });
+    assert(!boardHq.ok && boardHq.reason === 'AGGREGATOR_SOURCE', 'headquarters rows keep the host validation');
+    const otherCompany = evaluateLookupRow({ ...hqRow, company: 'Globex' }, remoteJob, { headquarters: true });
+    assert(!otherCompany.ok && otherCompany.reason === 'COMPANY_MISMATCH', 'headquarters rows keep the company check');
     assert(locationSourceLink(verdict.found).url === verdict.found.sourceUrl && locationSourceLink(null) === null, 'provenance link carries the official URL');
     return { city: location.city };
   },
@@ -300,23 +340,27 @@ export default [{
     const callRaw = async (prompt, options) => {
       calls.push({ prompt, options });
       const id = buildJobLocationLookupRequest(jobs[0]).id;
+      const remoteId = buildJobLocationLookupRequest(jobs[3]).id;
       signal.aborted = true;
-      return section(id, FOUND);
+      return [section(id, FOUND), section(remoteId, HQ_FOUND)].join('\n');
     };
-    await researchCompensationAssessments(jobs, { nodeId: 'location-lookup-integration', signal, remoteResidences: residences, locationLookupCallRaw: callRaw });
+    await researchCompensationAssessments(jobs, { nodeId: 'location-lookup-integration', signal, locationLookupCallRaw: callRaw });
     const t = getJobsTelemetry().compensation;
-    assert(calls.length === 1 && calls[0].options.hints.itemCount === 1,
-      'exactly one lookup, and only for the fit-qualified job with an unusable location (not the resolvable, below-fit or residence-dependent ones)');
+    assert(calls.length === 1 && calls[0].options.hints.itemCount === 2,
+      'exactly one lookup, only for the fit-qualified jobs with an unusable location or a remote posting (not the resolvable or below-fit ones)');
+    assert(/headquarters/i.test(calls[0].prompt) && jobLocationLookupPromptRequests(calls[0].prompt).map(r => r.headquarters === true).sort().join() === 'false,true',
+      'the single batch carries one headquarters request next to the ordinary one');
     assert(jobs[0].compensationAssessment?.reasonCode === 'research_interrupted'
       && jobs[0].compensationAssessment.comparisonLocation?.city === 'Toronto',
     `the recovered location reaches the card's comparison location, got ${JSON.stringify(jobs[0].compensationAssessment)}`);
     assert(jobs[0].location === 'Multiple Locations', 'the scraped location is preserved on the card');
-    assert(t.locationLookup.postings === 1 && t.locationLookup.jobs === 1 && t.locationLookup.handoffs === 1
-      && t.locationLookup.resolved === 1 && t.locationLookup.rejected === 0 && t.locationLookup.failed === 0,
+    assert(t.locationLookup.postings === 2 && t.locationLookup.jobs === 2 && t.locationLookup.handoffs === 1
+      && t.locationLookup.resolved === 2 && t.locationLookup.rejected === 0 && t.locationLookup.failed === 0,
     `lookup telemetry reconciles, got ${JSON.stringify(t.locationLookup)}`);
-    assert(t.skippedNoLocation === 1 && jobs[3].compensationAssessment?.reasonCode === 'comparison_location_unavailable',
-      'a Remote posting that needs a missing saved residence is not sent and keeps its fallback');
-    assert(!/employer's own posting/.test(jobs[3].compensationAssessment.justification), 'a job that was never looked up does not claim it was');
+    assert(jobs[3].compensationAssessment?.comparisonLocation?.kind === 'remote_company_location'
+      && jobs[3].compensationAssessment.comparisonLocation.display === 'Texas, United States',
+    `a remote posting is compared at the looked-up headquarters, got ${JSON.stringify(jobs[3].compensationAssessment)}`);
+    assert(!('companyHeadquarters' in jobs[3]), 'the headquarters is transient and never stored on the job');
     return { resolved: t.locationLookup.resolved };
   },
 }, {
@@ -330,7 +374,7 @@ export default [{
       section(ids[0], { ...FOUND, 'source url': 'https://www.glassdoor.com/job/1' }),
       section(ids[1], { result: 'NOT FOUND' }),
     ].join('\n');
-    await researchCompensationAssessments(jobs, { nodeId: 'location-lookup-unusable', signal: { aborted: false }, remoteResidences: residences, locationLookupCallRaw: unusable });
+    await researchCompensationAssessments(jobs, { nodeId: 'location-lookup-unusable', signal: { aborted: false }, locationLookupCallRaw: unusable });
     let t = getJobsTelemetry().compensation;
     assert(jobs.every(j => j.compensationAssessment?.reasonCode === 'comparison_location_unavailable'
       && /search for the employer's own posting did not return a location/.test(j.compensationAssessment.justification)),
@@ -341,7 +385,7 @@ export default [{
 
     __resetJobLocationLookupCacheForTests();
     const failing = [job(), job({ title: 'Staff Engineer', url: 'https://x.test/staff' })];
-    await researchCompensationAssessments(failing, { nodeId: 'location-lookup-failed', signal: { aborted: false }, remoteResidences: residences, locationLookupCallRaw: async () => { throw new Error('boom'); } });
+    await researchCompensationAssessments(failing, { nodeId: 'location-lookup-failed', signal: { aborted: false }, locationLookupCallRaw: async () => { throw new Error('boom'); } });
     t = getJobsTelemetry().compensation;
     assert(failing.every(j => j.compensationAssessment?.reasonCode === 'comparison_location_unavailable')
       && t.locationLookup.failed === 2 && t.locationLookup.handoffs === 1 && t.skippedNoLocation === 2,
@@ -402,21 +446,22 @@ export default [{
 }, {
   name: 'Province-qualified remote listings use the same country residence as bare-country forms',
   run: () => {
-    const bare = resolveCompensationLocation({ location: 'Remote - Canada', remote: false }, {}, residences);
-    assert(bare?.kind === 'remote_canada_residence' && bare.city === 'Toronto',
-      `bare Remote - Canada must use the saved Canada residence, got ${JSON.stringify(bare)}`);
+    const withHq = (location, companyHeadquarters) => resolveCompensationLocation({ location, remote: false, companyHeadquarters }, {});
+    const bare = withHq('Remote - Canada', hq.canada);
+    assert(bare?.kind === 'remote_company_location' && bare.display === 'Ontario, Canada' && !bare.city,
+      `bare Remote - Canada must use the company headquarters state/province, got ${JSON.stringify(bare)}`);
     for (const location of ['Remote - Ontario, Canada', 'Remote (Ontario, Canada)']) {
-      const resolved = resolveCompensationLocation({ location, remote: false }, {}, residences);
-      assert(resolved?.kind === 'remote_canada_residence' && resolved.city === 'Toronto'
+      const resolved = withHq(location, hq.canada);
+      assert(resolved?.kind === 'remote_company_location' && !resolved.city
         && resolved.display === bare.display && resolved.basis === bare.basis,
       `"${location}" must resolve exactly like Remote - Canada, got ${JSON.stringify(resolved)}`);
     }
-    assert(resolveCompensationLocation({ location: 'Remote - Texas, United States', remote: false }, {}, residences)?.kind === 'remote_usa_residence',
-      'a state-qualified United States remote listing must use the saved US residence');
-    assert(resolveCompensationLocation({ location: 'Remote', remote: false }, {}, residences) === null,
-      'bare Remote must stay unresolved');
-    assert(resolveCompensationLocation({ location: 'Remote - United States', remote: false }, {}, { canada: residences.canada }) === null,
-      'a United States remote listing must never borrow a Canadian residence');
+    assert(withHq('Remote - Texas, United States', hq.usa)?.kind === 'remote_company_location'
+      && withHq('Remote - Texas, United States', hq.usa).display === 'Texas, United States',
+    'a state-qualified United States remote listing must use the company headquarters state');
+    assert(withHq('Remote', undefined) === null, 'bare Remote must stay unresolved without a headquarters');
+    assert(withHq('Remote - United States', undefined) === null,
+      'a remote listing never resolves from saved residences, only from a company headquarters');
   },
 }, {
   name: 'Job location prompt recognition: the built prompt keeps its exact opening and every wrapped identity round-trips',
@@ -497,5 +542,39 @@ export default [{
     assert(mergeJobLocationLookupReplies({ requests, replies: [builtIn, samePlaces] }) === builtIn,
       'the same place written differently is agreement, so the built-in answer stays');
     return { conflict: 1 };
+  },
+}, {
+  name: 'Headquarters requests: prompt variant, 12-posting cap, and a weak answer leaves the job unresolved',
+  run: async () => {
+    __resetJobLocationLookupCacheForTests();
+    const plain = buildJobLocationLookupPrompt([buildJobLocationLookupRequest(job())]);
+    assert(plain.includes('Do not use the company\'s headquarters or any other inference.') && !plain.includes('HEADQUARTERS REQUESTS'),
+      'a non-remote batch keeps the no-headquarters rule and has no headquarters section');
+    const remoteReq = buildJobLocationLookupRequest(job({ location: 'Remote' }));
+    const mixed = buildJobLocationLookupPrompt([buildJobLocationLookupRequest(job()), remoteReq]);
+    assert(mixed.includes('HEADQUARTERS REQUESTS') && mixed.includes('state/province and country'),
+      'a remote request adds the headquarters prompt variant');
+    assert(jobLocationLookupPromptRequests(mixed).filter(r => r.headquarters).length === 1, 'the headquarters flag round-trips through the prompt');
+
+    const many = Array.from({ length: JOB_LOCATION_LOOKUP_MAX_POSTINGS + 3 }, (_, n) => ({
+      request: buildJobLocationLookupRequest(job({ title: `Engineer ${n}`, url: `https://x.test/hq${n}`, location: 'Remote' })), score: 80 + n,
+    }));
+    const picked = selectLookupRequests(many);
+    assert(picked.requests.length === JOB_LOCATION_LOOKUP_MAX_POSTINGS && picked.overflow === 3 && picked.requests.every(r => r.headquarters === true),
+      'headquarters requests respect the single-handoff cap');
+
+    const remoteJob = job({ title: 'Remote Engineer', url: 'https://x.test/weak', location: 'Remote' });
+    const weak = { ...HQ_FOUND, 'evidence quote': 'Acme Robotics is headquartered in the United States.' };
+    const calls = [];
+    const jobs = [remoteJob];
+    await researchCompensationAssessments(jobs, {
+      nodeId: 'hq-weak', signal: { aborted: false },
+      locationLookupCallRaw: async prompt => { calls.push(prompt); return section(buildJobLocationLookupRequest(remoteJob).id, weak); },
+    });
+    const t = getJobsTelemetry().compensation;
+    assert(calls.length === 1 && t.locationLookup.rejected === 1 && t.locationLookup.rejectionReasons.EVIDENCE_DOES_NOT_STATE_LOCATION === 1
+      && remoteJob.compensationAssessment?.reasonCode === 'comparison_location_unavailable',
+    `a weak headquarters answer is dropped and the remote job keeps its fallback, got ${JSON.stringify(t.locationLookup)}`);
+    return { capped: picked.requests.length };
   },
 }];

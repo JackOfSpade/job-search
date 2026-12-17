@@ -6,6 +6,7 @@
  */
 import { careerImportCompilationAdmission } from '../../../../../shared/src/utils/jobCareerCompilationReceipt.js';
 import { hasRequiredLocations, locationValidationMessage } from '../../../../../shared/src/utils/jobSearchLocations.js';
+import { buildPassMemberData, cardTagsSearchCountry, listCardPasses, passMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 import { isJobWorkflowDeletionPending } from '../../../../../shared/src/utils/nodeDeletionLifecycle.js';
 import { coordinatorCareerOf, coordinatorCareerState } from '../../../../../shared/src/utils/jobCoordinatorCareer.js';
 import { coordinatorLabel, memberLabel, memberRunSettings } from './memberSnapshot.js';
@@ -62,18 +63,36 @@ export function admitCoordinatorMembers(memberIds, getNode, { coordinatorData } 
     if (compilation.kind !== 'approved') {
       return refusal(memberId, data, 'has no approved career snapshot. Import or recompile career files first.');
     }
-    const settings = memberRunSettings(data);
-    if (!hasRequiredLocations(settings.searchLocation)) {
-      return refusal(memberId, data, locationValidationMessage(settings.searchLocation) || 'needs a location.');
+    const passes = listCardPasses(data);
+    const passViews = [];
+    for (const pass of passes) {
+      const view = buildPassMemberData(data, pass.passKey);
+      const settings = memberRunSettings(view);
+      if (!hasRequiredLocations(settings.searchLocation)) {
+        const message = locationValidationMessage(settings.searchLocation) || 'needs a location.';
+        const named = passes.length > 1 ? `${message} (${settings.locationText || 'empty location'})` : message;
+        return refusal(memberId, view, named);
+      }
+      passViews.push({ pass, view, runnable: settings.sourceIds.length > 0 });
     }
-    if (settings.sourceIds.length === 0) return refusal(memberId, data, 'has no job platform selected.');
+    if (!passViews.some(entry => entry.runnable)) return refusal(memberId, data, 'has no job platform selected.');
     if (!data.resumeProfile || typeof data.resumeProfile !== 'object') {
       return refusal(memberId, data, 'has no stored career profile.');
     }
     if (career && (compilation.receipt.careerSnapshotId !== career.snapshotId || data.careerSnapshotId !== career.snapshotId)) {
       return refusal(memberId, data, `does not have ${coordinatorLabel(coordinatorData)}'s career data yet. Wait until it is idle, then run again.`);
     }
-    members.push({ memberId, data, careerSnapshotId: compilation.receipt.careerSnapshotId });
+    for (const { pass, view, runnable } of passViews) {
+      if (!runnable) continue;
+      members.push({
+        memberId: passMemberId(memberId, pass.passKey, pass.index),
+        cardId: memberId,
+        passKey: pass.index === 0 ? null : pass.passKey,
+        data: view,
+        careerSnapshotId: compilation.receipt.careerSnapshotId,
+        multiLocation: cardTagsSearchCountry(data, passes.length),
+      });
+    }
   }
   return { ok: true, members, ...(career ? { career } : {}) };
 }

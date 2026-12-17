@@ -11,6 +11,7 @@
  * a Job Search card's resume does. React side: useCoordinatorRun.js.
  */
 import { createManualAiPreSearchRecovery, manualAiPreSearchRecoveryForResume } from '../../../../../shared/src/utils/manualAiRecovery.js';
+import { splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 import { unionSourceWindows } from './memberSnapshot.js';
 
 export const PRE_SEARCH_MARKER_VERSION = 1;
@@ -68,6 +69,16 @@ export function settlePendingStep(marker, { runId, memberId, now = Date.now() })
   const members = { ...marker.members, [memberId]: { ...marker.members[memberId], pending: null } };
   if (!Object.values(members).some(entry => entry?.pending)) return null;
   return { ...marker, members, updatedAt: now };
+}
+
+/** True when the marker holds any member of the card `cardId` (pass 0 or a `<cardId>#<passKey>` member). */
+export function markerHasCardMember(marker, cardId) {
+  return Object.keys(marker?.members || {}).some(key => splitPassMemberId(key).cardId === cardId);
+}
+
+/** How many distinct cards a list of member snapshots covers (a multi-location card is one card). */
+export function countMemberCards(snapshots) {
+  return new Set((Array.isArray(snapshots) ? snapshots : []).map(s => splitPassMemberId(s?.memberId).cardId)).size;
 }
 
 /** A well-formed marker of this Coordinator, or null. */

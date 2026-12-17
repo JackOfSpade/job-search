@@ -306,4 +306,13 @@ export default [
       });
     },
   },
+  {
+    name: 'board merge: the same posting under US and CA stays two jobs; untagged copies still collapse',
+    run() {
+      const base = { title: 'Data Analyst', company: 'Acme', url: 'https://x.com/a/1', matchScore: 70 };
+      const out = unionScoredJobs([[{ ...base, searchCountry: 'US' }, { ...base, searchCountry: 'CA' }]]);
+      assert.deepEqual(out.map(j => j.searchCountry), ['US', 'CA']);
+      assert.equal(unionScoredJobs([[base, { ...base }]]).length, 1);
+    },
+  },
 ];

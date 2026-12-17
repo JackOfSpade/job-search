@@ -238,9 +238,9 @@ export function boardRestoredJob(job, body) {
  */
 export const BOARD_STUB_JOB_FIELDS = Object.freeze([
   'source', 'jobkey', 'id', 'url', 'googleCardUrl', 'title', 'company', 'location', 'listingStreamKey',
-  'matchScore', 'rawScore', 'scoreStatus', 'unscored', 'careerSnapshotId', 'screenOnly',
+  'matchScore', 'rawScore', 'scoreStatus', 'unscored', 'careerSnapshotId', 'screenOnly', 'searchCountry',
 ]);
-const STUB_VARIANT_FIELDS = Object.freeze(['url', 'googleCardUrl', 'title', 'company', 'location', 'source', 'jobkey']);
+const STUB_VARIANT_FIELDS = Object.freeze(['url', 'googleCardUrl', 'title', 'company', 'location', 'source', 'jobkey', 'searchCountry']);
 const scalar = value => value === null || ['string', 'number', 'boolean'].includes(typeof value);
 const pickScalars = (value, fields) => Object.fromEntries(fields.filter(field => value?.[field] !== undefined && scalar(value[field])).map(field => [field, value[field]]));
 

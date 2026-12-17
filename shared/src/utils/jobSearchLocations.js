@@ -3,27 +3,6 @@ import { normalizeCountry, normalizeLocationInput } from './jobLocation.js';
 // Job-search locations are deliberately stored as fields, rather than one
 // comma-separated phrase.  This keeps the UI unambiguous and lets the salary
 // research pipeline use an exact residence without re-parsing user input.
-const REMOTE_RESIDENCE_STORAGE_KEY = 'infiniteCanvas.jobSearch.remoteResidences';
-
-const EMPTY_LOCATION = Object.freeze({ city: '', subdivision: '', country: '', countryCode: null });
-
-function fixedCountryLocation(country) {
-  const canonical = normalizeCountry(country);
-  return {
-    city: '',
-    subdivision: '',
-    country: canonical,
-    countryCode: canonical === 'United States' ? 'US' : canonical === 'Canada' ? 'CA' : null,
-  };
-}
-
-function defaultRemoteResidences() {
-  return {
-    usa: fixedCountryLocation('United States'),
-    canada: fixedCountryLocation('Canada'),
-    other: { ...EMPTY_LOCATION },
-  };
-}
 
 function stringField(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -84,7 +63,21 @@ export function normalizeStructuredLocation(value, fallbackText = '') {
   };
 }
 
-export function normalizeRemoteResidences(value) {
+/**
+ * BACKWARD COMPATIBILITY ONLY. The remote-residence inputs are gone and pay
+ * comparison ignores them, but the Board's combine fingerprint and paused-run
+ * identity fold the residence map saved in a Search's locationSnapshot. A card
+ * saved before the removal keeps refreshing that snapshot exactly as before so
+ * its fingerprint bytes never change; a card that never had residences adds
+ * nothing.
+ */
+export function legacyResidenceSnapshotFields(data = {}) {
+  const had = (data?.remoteResidences && typeof data.remoteResidences === 'object')
+    || (data?.locationSnapshot?.remoteResidences && typeof data.locationSnapshot.remoteResidences === 'object');
+  return had ? { remoteResidences: normalizeRemoteResidences(data.remoteResidences) } : {};
+}
+
+function normalizeRemoteResidences(value) {
   const source = value && typeof value === 'object' ? value : {};
   // The group label—not a legacy stored country string—is authoritative for
   // these two residences. Re-normalize subdivision under that fixed country so
@@ -134,6 +127,44 @@ export function getSearchLocation(data = {}) {
   return structured;
 }
 
+export const MAX_SEARCH_LOCATIONS = Infinity; // deliberately unbounded: no per-card location limit
+
+/** Stable key of one search location: 'us', 'ca', or a lowercase slug of its text. */
+export function searchLocationPassKey(location) {
+  const normalized = normalizeStructuredLocation(location);
+  if (normalized.country === 'United States') return 'us';
+  if (normalized.country === 'Canada') return 'ca';
+  return locationToLegacyText(normalized)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function normalizeSearchLocations(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of list) {
+    const location = normalizeStructuredLocation(entry);
+    if (!hasRequiredLocations(location) || location.countryConflict) continue;
+    const key = searchLocationPassKey(location);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(location);
+  }
+  return out;
+}
+
+/** The card's own location first (always), then its extra locations. */
+export function getSearchLocations(data = {}) {
+  const primary = getSearchLocation(data);
+  if (!hasRequiredLocations(primary)) return [];
+  const primaryKey = searchLocationPassKey(primary);
+  const extras = normalizeSearchLocations(data?.searchLocations)
+    .filter(location => searchLocationPassKey(location) !== primaryKey);
+  return [primary, ...extras];
+}
+
 // Remote residence entries are optional salary-comparison inputs. They must
 // never prevent a job search from running, even when a saved entry is partial
 // or internally inconsistent.
@@ -149,22 +180,4 @@ export function locationValidationMessage(searchLocation) {
   return '';
 }
 
-export function readLastRemoteResidences(storage = globalThis?.localStorage) {
-  try {
-    const saved = storage?.getItem(REMOTE_RESIDENCE_STORAGE_KEY);
-    return normalizeRemoteResidences(saved ? JSON.parse(saved) : null);
-  } catch {
-    return defaultRemoteResidences();
-  }
-}
 
-export function writeLastRemoteResidences(value, storage = globalThis?.localStorage) {
-  const normalized = normalizeRemoteResidences(value);
-  try {
-    storage?.setItem(REMOTE_RESIDENCE_STORAGE_KEY, JSON.stringify(normalized));
-  } catch {
-    // Persistence is a convenience; private browsing/quota failures must not
-    // prevent a user from searching with the values already on this module.
-  }
-  return normalized;
-}

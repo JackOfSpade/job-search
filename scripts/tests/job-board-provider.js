@@ -5,7 +5,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { buildOverlayScript, linkDetailOverlayPages, overlayControlPage, overlayTabLayout, updateOverlay as paintScraperOverlay } from '../../shared/electron/ipc/browser/scraperOverlay.js';
 import { runInNewContext } from 'node:vm';
 import { isJobBoardUserCancellation, isLegacyUnbucketedJobBoard, validateJobBoardTaxonomy } from '../../shared/src/utils/jobBoardAiProvider.js';
-import { attachCompensationRemoteResidences, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
+import { applyLegacySearchCountry, attachCompensationSearchCountry, combineSignature, emptyReplacementIneligibilityReason, isLegacyCombineSignature, moduleCombineFingerprint, moduleFingerprint, normalizeJobMatchScore, parseCombineSignature, shouldKeepCompletedBoardSnapshotVisible, staleReason, unionScoredJobs } from '../../shared/src/nodes/jobboard/mergeJobs.js';
 import { compareJobsByFitAndPreference } from '../../shared/src/nodes/jobsearch/buildJobTree.js';
 import {
   remapCopiedJobModuleReferences,
@@ -2013,25 +2013,36 @@ export default [
         { title: 'Remote CA role', originHubId: 'search-ca' },
         { title: 'Legacy origin', originHubId: 'missing' },
       ];
-      const residences = {
-        'search-us': { usa: { city: 'Denver', subdivision: 'Colorado', country: 'United States' } },
-        'search-ca': { canada: { city: 'Toronto', subdivision: 'Ontario', country: 'Canada' } },
-      };
-      const attached = attachCompensationRemoteResidences(sourceJobs, residences);
+      const attached = attachCompensationSearchCountry(sourceJobs);
       assert(attached !== sourceJobs && attached.every((job, index) => job !== sourceJobs[index]),
         'the per-origin attachment helper must clone the union and its jobs');
-      assert(attached[0].compensationRemoteResidences === residences['search-us']
-        && attached[1].compensationRemoteResidences === residences['search-ca'],
-      'each job must receive the residence map owned by its originHubId');
-      assert(Object.keys(attached[2].compensationRemoteResidences).length === 0,
-        'an unknown legacy origin must fail safely with no invented residence');
-      const withCountry = attachCompensationRemoteResidences(sourceJobs, residences, { 'search-ca': 'CA' });
+      assert(attached.every(job => !Object.hasOwn(job, 'compensationRemoteResidences')),
+        'residences are no longer attached to the pay check');
+      const withCountry = attachCompensationSearchCountry(sourceJobs, { 'search-ca': 'CA' });
       assert(withCountry[1].compensationSearchCountry === 'CA' && !Object.hasOwn(withCountry[0], 'compensationSearchCountry')
         && !Object.hasOwn(attached[1], 'compensationSearchCountry'),
       'each job carries only its own Search’s country, and none when it is not supplied');
-      assert(sourceJobs.every(job => !Object.hasOwn(job, 'compensationRemoteResidences')),
+      assert(sourceJobs.every(job => !Object.hasOwn(job, 'compensationSearchCountry')),
         'attaching transient research context must not mutate source modules’ stored scored jobs');
       return { origins: attached.length, sourceUntouched: true };
+    },
+  },
+  {
+    name: 'A card reverted to one location still has its legacy untagged rows stamped with the legacy country',
+    run() {
+      const base = { title: 'Data Analyst', company: 'Acme', url: 'https://x.com/a/1', originHubId: 'h1' };
+      const oldRow = { ...base, matchScore: 70 };
+      // After the revert the card tags every new row with its current country, whatever it is.
+      const newUsRow = { ...base, searchCountry: 'US', matchScore: 75 };
+      const stamped = applyLegacySearchCountry([oldRow, newUsRow], { h1: 'CA' });
+      assert(stamped[0].searchCountry === 'CA' && stamped[1] === newUsRow,
+        'legacy rows get the recorded legacy code even though the card now searches another country; tagged rows are untouched');
+      assert(unionScoredJobs([stamped]).length === 2, 'the old CA row and the new US row are different listings');
+      const board = readFileSync(new URL('../../apps/job-board/src/nodes/JobBoardNode.jsx', import.meta.url), 'utf8');
+      assert(board.includes('if (m.legacySearchCountry) {') && !board.includes('hasMultipleLocations')
+        && !board.includes('m.searchCountryCode === m.legacySearchCountry'),
+      'the Board maps legacy rows whenever legacySearchCountry is set, independent of the current locations');
+      return { stamped: stamped[0].searchCountry };
     },
   },
   {
@@ -2310,8 +2321,8 @@ export default [
       const completion = combine.indexOf('[JobBoard] combine completed', publish);
       assert(snapshot > build && clear > snapshot && add > clear && publish > add && completion > publish,
         'a successful Re-combine must build first, snapshot once, replace the old cascade, then publish/log the completed board');
-      assert(combine.includes('union = attachCompensationRemoteResidences(union, remoteResidencesByOrigin, searchCountryByOrigin)'),
-        'Combine must attach each origin module’s residence map to the full union before the IPC call');
+      assert(combine.includes('union = attachCompensationSearchCountry(union, searchCountryByOrigin)'),
+        'Combine must attach each origin module’s search country to the full union before the IPC call');
       assert(board.includes('const activeRequestId = compensationRequestIdRef.current;')
         && board.includes('if (!activeRequestId || payload?.nodeId !== id || payload?.requestId !== activeRequestId) return;'),
       'board compensation progress must require a truthy active request plus exact node/request ids, rejecting stale, unscoped, and idle null/null events');
@@ -2325,10 +2336,10 @@ export default [
       const handlerEnd = main.indexOf("handleSafe('bucket-jobs'", handlerStart);
       const handler = main.slice(handlerStart, handlerEnd);
       const finallyStart = handler.indexOf('} finally {');
-      const cleanup = handler.indexOf('delete job?.compensationRemoteResidences', finallyStart);
+      const cleanup = handler.indexOf('delete job?.compensationSearchCountry', finallyStart);
       assert(handlerStart >= 0 && handlerEnd > handlerStart && finallyStart >= 0 && cleanup > finallyStart,
-        'the main handler must strip renderer-injected residences in finally on success, failure, and cancellation');
-      assert((/\{ jobs, nodeId, requestId = null, remoteResidences(?:, [^}]+)? \}/).test(handler)
+        'the main handler must strip renderer-injected search country in finally on success, failure, and cancellation');
+      assert((/\{ jobs, nodeId, requestId = null(?:, [^}]+)? \}/).test(handler)
         && handler.includes('event, nodeId, requestId, signal')
         && main.includes('requestId: requestId || null'),
       'the optional request id must travel through IPC and every compensation progress event without breaking non-board callers');

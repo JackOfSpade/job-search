@@ -1257,5 +1257,16 @@ export default [
       assert.deepEqual(boardShownRows(state).rows.map(r => r.listingStreamKey), ['card']);
     },
   },
+  {
+    name: 'board row stub: a stub keeps searchCountry on the job and its posting variants, and omits it when absent',
+    run() {
+      const tagged = { title: 'T', company: 'C', url: 'https://x.com/1', searchCountry: 'CA', postingVariants: [{ url: 'https://x.com/1', searchCountry: 'CA' }], note: 'x'.repeat(900) };
+      const stub = boardStubJob(tagged, { stub: true });
+      assert.equal(stub.searchCountry, 'CA');
+      assert.equal(stub.postingVariants[0].searchCountry, 'CA');
+      assert.equal(stub.note, undefined);
+      assert.equal('searchCountry' in boardStubJob({ title: 'T', company: 'C' }, { stub: true }), false);
+    },
+  },
 ];
 

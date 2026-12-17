@@ -302,7 +302,7 @@ function matchGroups(before, after) {
 }
 
 /** Filters after a rebuild: the person's own, unless the new results no longer have what they select. */
-export function carryBoardFilters(boardData, { scoreRangeMin, scoreRangeMax, finalSourceCounts }) {
+export function carryBoardFilters(boardData, { scoreRangeMin, scoreRangeMax, finalSourceCounts, finalCountryCounts }) {
   const threshold = Number(boardData?.scoreThreshold);
   const priorMin = Number(boardData?.scoreRangeMin ?? 0);
   // A slider left at its lowest end means "show all", so it follows the new lowest score.
@@ -310,6 +310,8 @@ export function carryBoardFilters(boardData, { scoreRangeMin, scoreRangeMax, fin
   return {
     scoreThreshold: chosen ? Math.min(Math.max(threshold, scoreRangeMin), scoreRangeMax) : scoreRangeMin,
     sourceFilter: boardData?.sourceFilter && finalSourceCounts?.[boardData.sourceFilter] ? boardData.sourceFilter : null,
+    // Present only while kept: a dropped country filter leaves the key out.
+    ...(boardData?.countryFilter && finalCountryCounts?.[boardData.countryFilter] > 0 ? { countryFilter: boardData.countryFilter } : {}),
     showReviewCards: boardData?.showReviewCards,
   };
 }

@@ -417,7 +417,7 @@ export function remapCopiedJobModuleReferences(originalNodes, clonedNodes, oldId
         remappedData.hubState = 'empty';
         for (const key of [
           'resultCount', 'moduleCount', 'scoreRangeMin', 'scoreRangeMax',
-          'scoreThreshold', 'sourceFilter', 'jobTaxonomy', 'finalSourceCounts',
+          'scoreThreshold', 'sourceFilter', 'countryFilter', 'jobTaxonomy', 'finalSourceCounts', 'finalCountryCounts',
           'mergeStats', 'combineSignature', 'combineSourceRuns', 'stale',
           'staleReason', 'clearProvenance',
         ]) delete remappedData[key];

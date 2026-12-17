@@ -263,6 +263,7 @@ export function buildPostingVariant(job) {
     const value = job?.[key];
     if (typeof value === 'string' && value.trim()) variant[key] = value.trim();
   }
+  if (typeof job?.searchCountry === 'string' && job.searchCountry.trim()) variant.searchCountry = job.searchCountry.trim();
   if (listingStateRank(job) === 4) variant.liveness = 'closed';
   return variant;
 }
@@ -282,6 +283,7 @@ export function postingVariantKey(variant) {
     variant.jobkey || '',
     variant.language || '',
     variant.liveness === 'closed' ? 'closed' : '',
+    ...(variant.searchCountry ? [variant.searchCountry] : []),
   ].join('\u0001');
 }
 
@@ -291,13 +293,20 @@ export function consolidationClusterKey(job) {
     normalizeText(job?.title),
     normalizeText(job?.company),
     descriptionFingerprint(job),
+    ...(countryTag(job) ? [countryTag(job)] : []),
   ].join('|');
+}
+
+function countryTag(job) {
+  return typeof job?.searchCountry === 'string' ? job.searchCountry.trim().toUpperCase() : '';
 }
 
 // Grouping identity that cannot collide when a title or company contains the
 // diagnostic key's '|' delimiter.
 function clusterIdentity(job) {
-  return JSON.stringify([normalizeText(job?.title), normalizeText(job?.company), descriptionFingerprint(job)]);
+  const parts = [normalizeText(job?.title), normalizeText(job?.company), descriptionFingerprint(job)];
+  if (countryTag(job)) parts.push(countryTag(job));
+  return JSON.stringify(parts);
 }
 
 /** Stable, input-order-local identifier for an AI-confirmable pair. */
@@ -321,7 +330,9 @@ export function findSimilarLocationCandidates(jobs, {
   input.forEach((job, index) => {
     if (job?.preferenceAssessment?.status === 'filtered') return;
     if (!isConsolidationCandidate(job)) return;
-    const key = JSON.stringify([normalizeText(job.title), normalizeText(job.company)]);
+    const key = JSON.stringify(countryTag(job)
+      ? [normalizeText(job.title), normalizeText(job.company), countryTag(job)]
+      : [normalizeText(job.title), normalizeText(job.company)]);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ job, index, terms: descriptionTerms(job), fingerprint: descriptionFingerprint(job) });
   });

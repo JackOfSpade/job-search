@@ -11,7 +11,7 @@ import { claimRunningApplicationDocument, clearRunningApplicationDocument, getRu
 import { carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, droppedShownCardReasons, reuseLiveBoardCards } from '../../apps/job-board/src/nodes/jobboard/carryBoardView.js';
 import { hubCardFilter } from '../../shared/src/utils/jobCardFilters.js';
 import { combineCommitMismatchReason } from '../../apps/job-board/src/nodes/jobboard/boardRecoveryNotice.js';
-import { finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
+import { finalCountryCountsOf, finalSourceCountsOf } from '../../apps/job-board/src/nodes/jobboard/boardStageRerun.js';
 import { attachProtectedCards, isProtectedJobCard } from '../../shared/src/utils/jobLocationConsolidation.js';
 import { getConnectedJobSearchIds, normalizeJobBoardRecoveryTimestamp } from '../../shared/src/utils/jobBoardSearchSelection.js';
 import { JOB_COMPENSATION_METHOD_VERSION } from '../../shared/src/utils/jobCompensationVersion.js';
@@ -140,7 +140,7 @@ async function startCombineCommitFixture({ unmatchedProtected = false, droppedBe
     combineInputsMatchExpected: (modules, expected) => modules.length === expected.length
       && expected.every(entry => jobSearchOutcomeReceiptMatches(modules.find(item => item.id === entry.sourceId), entry)),
     combineCommitMismatchReason, describeReceiptMismatch, boardHistoryAuthorityAvailable, isProtectedJobCard, jobSearchShownRunPatch,
-    normalizeJobBoardRecoveryTimestamp, buildJobTreeNodes, replaceBoardDisplayChildren, carryBoardDeadSourceUrls, finalSourceCountsOf,
+    normalizeJobBoardRecoveryTimestamp, buildJobTreeNodes, replaceBoardDisplayChildren, carryBoardDeadSourceUrls, finalSourceCountsOf, finalCountryCountsOf,
     carryBoardFilters, carryBoardTreeView, carryLookupsMadeDuringBuild, getRunningApplicationDocument, existingBoardCards: [protectedCard, oldCard], reuseLiveBoardCards, hubCardFilter, isJobBoardStreamRunId: runId => String(runId).startsWith('stream:'),
     keepCompletedSnapshotDuringActiveSearch: () => true, hideBoardChildren() {},
     autoResumedManualAiRunRef: { current: 'board-manual-run' }, committedCombineRef: { current: null }, deletedThroughCombineRef: { current: [] }, reserveListingKeysRef: { current: null },
