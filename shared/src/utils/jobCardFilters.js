@@ -116,12 +116,10 @@ export function boardCardFloorScore(jobData = {}) {
 }
 
 // True when the Board's floor hides this card. Exempt: an unscored placeholder
-// (its 50 is not a score), a card with no score, and a card the user acted on
-// (a generated application), which stays visible whatever its score.
+// (its 50 is not a score) and a card with no score.
 export function isBelowBoardCardFloor(jobData = {}, cardFloor = BOARD_CARD_MIN_SCORE) {
   if (!Number.isFinite(cardFloor) || !jobData || typeof jobData !== 'object') return false;
   if (isUnscoredPlaceholderCard(jobData) || isLegacyUnscoredPlaceholder(jobData)) return false;
-  if (jobData.localApplication) return false;
   const score = boardCardFloorScore(jobData);
   return score !== null && score < cardFloor;
 }

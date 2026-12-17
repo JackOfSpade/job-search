@@ -427,8 +427,8 @@ export default [
       assert.equal(isBoardCardShowable({ matchScore: 69 }), false);
       // Another Coordinator member scored it at least 70: it shows.
       assert.equal(isBoardCardShowable({ matchScore: 61, boardBestScore: 74 }), true);
-      // A card holding a generated application shows whatever its score.
-      assert.equal(isBoardCardShowable({ matchScore: 40, localApplication: { path: 'x' } }), true);
+      // A card holding a generated application is still held to the floor: below 70 stays hidden whatever application it holds.
+      assert.equal(isBoardCardShowable({ matchScore: 40, localApplication: { path: 'x' } }), false);
       // No score at all is not a low score.
       assert.equal(isBoardCardShowable({ title: 'unscored' }), true);
       assert.equal(isBoardCardShowable(null), false);
