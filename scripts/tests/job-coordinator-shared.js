@@ -101,7 +101,7 @@ export default [
   },
 
   {
-    name: 'coordinator history: a member\'s judged or shown listing is skipped only for that member, and only while its key is current',
+    name: 'coordinator history: a shown listing is skipped for every member; a judged one for any member whose current key matches the judging key',
     async run() {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-'));
       const canvas = path.join(dir, 'canvas.json');
@@ -111,14 +111,28 @@ export default [
         const other = { ...listing, title: 'Carpenter', url: 'https://www.indeed.com/viewjob?jk=2' };
         const a = { memberId: 'A', jobPreferences: 'a', jobPreferencePlan: { titles: ['Data Analyst'] }, countryScope: 'US', canonicalLocation: '' };
         const b = { memberId: 'B', jobPreferences: 'b', jobPreferencePlan: { titles: ['Carpenter'] }, countryScope: 'US', canonicalLocation: '' };
+        const shownByA = { ...listing, title: 'Welder', url: 'https://www.indeed.com/viewjob?jk=3' };
         await recordCoordinatorJudged(canvas, [{ job: listing, member: b, kind: 'role' }]);
-        await recordCoordinatorShown(canvas, [{ job: listing, member: a }]);
+        await recordCoordinatorShown(canvas, [{ job: shownByA, member: a }]);
         let history = await loadCoordinatorHistory(canvas);
-        assert.deepEqual(coordinatorSeenMatcher([a, b], history)(listing), { seen: true, unseenMembers: [] });
+        // B's judged row counts only for a member whose current key equals B's; A's key differs.
+        assert.deepEqual(coordinatorSeenMatcher([a, b], history)(listing), { seen: false, unseenMembers: ['A'] });
+        assert.deepEqual(coordinatorSeenMatcher([b], history)(listing), { seen: true, unseenMembers: [] });
+        assert.deepEqual(coordinatorSeenMatcher([a], history)(listing), { seen: false, unseenMembers: ['A'] });
+        const bTwin = { ...b, memberId: 'B2' };
+        assert.deepEqual(coordinatorSeenMatcher([b, bTwin], history)(listing), { seen: true, unseenMembers: [] }, 'same criteria, another card: same verdict');
+        // A's shown row counts for every member, A's own brief or not.
+        assert.deepEqual(coordinatorSeenMatcher([a, b], history)(shownByA), { seen: true, unseenMembers: [] });
+        assert.deepEqual(coordinatorSeenMatcher([b], history)(shownByA), { seen: true, unseenMembers: [] });
+        const extraLocation = { ...b, memberId: 'C#ca', countryScope: 'CA', canonicalLocation: 'Toronto, ON' };
+        assert.deepEqual(coordinatorSeenMatcher([extraLocation], history)(shownByA), { seen: true, unseenMembers: [] }, 'a card#ca member sees another card\'s shown row');
+        assert.deepEqual(coordinatorSeenMatcher([extraLocation], history)(listing), { seen: true, unseenMembers: [] }, 'same role criteria on a card#ca member: same verdict');
+        const otherCriteria = { ...extraLocation, jobPreferencePlan: { titles: ['Welder'] } };
+        assert.deepEqual(coordinatorSeenMatcher([otherCriteria], history)(listing), { seen: false, unseenMembers: ['C#ca'] }, 'different criteria: B\'s judged row does not count');
         assert.deepEqual(coordinatorSeenMatcher([a, b], history)(other).unseenMembers.sort(), ['A', 'B']);
         // B edits its titles: its old role verdict no longer counts.
         const bEdited = { ...b, jobPreferencePlan: { titles: ['Carpenter', 'Data Analyst'] } };
-        assert.deepEqual(coordinatorSeenMatcher([a, bEdited], history)(listing).unseenMembers, ['B']);
+        assert.deepEqual(coordinatorSeenMatcher([a, bEdited], history)(listing).unseenMembers.sort(), ['A', 'B']);
         const parts = partitionCoordinatorSeen([listing, other], [a, bEdited], history);
         assert.equal(parts.removed.length, 0, 'a listing one member has not seen stays in the run');
         // A legacy brief-less row counts for every member.
@@ -172,7 +186,7 @@ export default [
   },
 
   {
-    name: 'coordinator history: a member\'s shown rows count whatever its preferences say now; judged rows stay brief-keyed; a solo run of that node reads the shown rows',
+    name: 'coordinator history: shown rows count for every member whatever its preferences say now; judged rows stay key-matched; a solo run reads every shown row',
     async run() {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-history-solo-'));
       const canvas = path.join(dir, 'canvas.json');
@@ -189,15 +203,17 @@ export default [
         assert.equal(coordinatorSeenMatcher([aEdited], history)(shown).seen, true, 'a preferences edit does not re-show it');
         assert.equal(coordinatorSeenMatcher([aEdited], history)(judged).seen, false, 'a judged row follows its key');
         assert.equal(coordinatorSeenMatcher([a], history)(judged).seen, true);
-        assert.equal(coordinatorSeenMatcher([aEdited, b], history)(shown).seen, false, 'still new to the other member');
-        // A solo run of node A sees the shown row (not the judged one); B and other nodes do not.
+        assert.equal(coordinatorSeenMatcher([aEdited, b], history)(shown).seen, true, 'another brief\'s shown row counts for every member');
+        assert.equal(coordinatorSeenMatcher([b], history)(judged).seen, false, 'a judged row of another brief with a different key does not count');
+        // A solo run of any node sees every shown row (not the judged one).
         const soloA = await loadSoloSeenHistory(canvas, 'A');
         assert.deepEqual(dedupAgainstHistory([shown, judged], soloA).kept, [judged]);
-        assert.deepEqual(dedupAgainstHistory([shown], await loadSoloSeenHistory(canvas, 'B')).kept, [shown]);
+        assert.deepEqual(dedupAgainstHistory([shown, judged], await loadSoloSeenHistory(canvas, 'B')).kept, [judged]);
         assert.deepEqual(soloSeenRows(history, 'A').length, 1);
         assert.deepEqual(soloSeenRows(history, ''), history.legacy);
         await appendJobsHistory(canvas, [judged]);
-        assert.equal((await loadSoloSeenHistory(canvas, 'B')).length, 1, 'legacy rows are always included');
+        assert.equal((await loadSoloSeenHistory(canvas, 'B')).length, 2, 'legacy rows and every shown row are included');
+        assert.equal(soloSeenRows(history, 'zzz').length, 1, 'a node that wrote nothing still gets every shown row');
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },
@@ -304,12 +320,14 @@ export default [
     },
   },
   {
-    name: 'soloSeenRows keys shown rows by the exact member id, so a pass member reads its own rows',
+    name: 'soloSeenRows returns every shown row for any member id, including a card#ca pass, and legacy only without a node id',
     async run() {
       const row = (brief, url) => ({ brief, state: 'shown', seen_date: '2024-01-01', source: 'indeed', company: 'Acme', title: 'T', location: 'L', url });
       const history = { legacy: [], v2: [row('card', 'u0'), row('card#ca', 'u1')] };
-      assert.deepEqual(soloSeenRows(history, 'card#ca').map(r => r.url), ['u1']);
-      assert.deepEqual(soloSeenRows(history, 'card').map(r => r.url), ['u0']);
+      assert.deepEqual(soloSeenRows(history, 'card#ca').map(r => r.url), ['u0', 'u1']);
+      assert.deepEqual(soloSeenRows(history, 'card').map(r => r.url), ['u0', 'u1']);
+      assert.deepEqual(soloSeenRows({ legacy: [], v2: [{ ...history.v2[0], state: 'judged', briefKey: 'k' }] }, 'card'), [], 'judged rows stay out');
+      assert.deepEqual(soloSeenRows(history), []);
     },
   },
   {

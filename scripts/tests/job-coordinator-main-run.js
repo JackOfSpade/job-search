@@ -897,17 +897,21 @@ export default [
       const hit = (ctx, history) => coordinatorShownElsewhereMatcher(ctx, history)(card, 'indeed');
       // A legacy row counts for every member.
       assert.equal(hit({ members: [member('m1')] }, { legacy: [shownRow(null)], v2: [] })?.matched, true);
-      // One member: its own v2 shown row counts, whatever its brief key says; another member's row does not.
+      // One member: any v2 shown row counts, whatever its brief key says and whichever brief wrote it.
       assert.equal(hit({ members: [member('m1')] }, { legacy: [], v2: [shownRow('m1')] })?.matched, true);
-      assert.equal(hit({ members: [member('m1')] }, { legacy: [], v2: [shownRow('m2')] }), null);
-      // Several members: skipped only when each has it.
+      assert.equal(hit({ members: [member('m1')] }, { legacy: [], v2: [shownRow('m2')] })?.matched, true);
+      // Several members: a shown row of any brief counts for each of them.
       const both = { members: [member('m1'), member('m2')] };
-      assert.equal(hit(both, { legacy: [], v2: [shownRow('m1')] }), null);
+      assert.equal(hit(both, { legacy: [], v2: [shownRow('m1')] })?.matched, true);
+      assert.equal(hit(both, { legacy: [], v2: [shownRow('other-card')] })?.matched, true);
+      assert.equal(hit(both, { legacy: [], v2: [] }), null);
       assert.equal(hit(both, { legacy: [], v2: [shownRow('m1'), shownRow('m2')] })?.matched, true);
       assert.equal(hit(both, { legacy: [shownRow(null)], v2: [] })?.matched, true);
       // A member's claim on a history row is spent only when the card is really dropped (every member matched).
+      const twin0 = { ...card, url: 'https://www.indeed.com/viewjob?jk=8888888888888888' };
       const matcher = coordinatorShownElsewhereMatcher(both, { legacy: [], v2: [shownRow('m1')] });
-      assert.equal(matcher(card, 'indeed'), null, 'm2 did not match, so the card stays');
+      assert.equal(matcher(card, 'indeed')?.matched, true, 'm1 shown row counts for m2 too');
+      assert.equal(matcher(twin0, 'indeed'), null, 'one shown row stands in for one card per platform');
       const twin = { ...card, url: 'https://www.indeed.com/viewjob?jk=9999999999999999' };
       const matcherBoth = coordinatorShownElsewhereMatcher(both, { legacy: [], v2: [shownRow('m1'), shownRow('m2')] });
       assert.equal(matcherBoth(card, 'indeed')?.matched, true);
@@ -994,8 +998,11 @@ export default [
       assert.deepEqual(Object.keys(base), ['m1', 'm2']);
       const history = (rows) => coordinatorSeenMatcher(ctx.members, rows);
       const shownRow = brief => ({ seen_date: '2026-11-01', source: 'indeed', company: 'Co 1', title: 'Engineer 1', location: 'Austin, TX', url: row.url, ...(brief ? { brief, state: 'shown', briefKey: 'k' } : {}) });
-      // m1 showed it: it hears nothing, m2 still does.
-      assert.deepEqual(Object.keys(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [shownRow('m1')] }) })), ['m2']);
+      // m1 showed it: a shown row counts for every member, so nobody hears about it. A judged row counts only for a member with its key.
+      assert.deepEqual(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [shownRow('m1')] }) }), {});
+      const judgedByM1 = { ...shownRow('m1'), state: 'judged', briefKey: memberHistoryKey('role', ctx.members[0]) };
+      assert.notEqual(memberHistoryKey('role', ctx.members[0]), memberHistoryKey('role', ctx.members[1]));
+      assert.deepEqual(Object.keys(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [judgedByM1] }) })), ['m2']);
       // A brief-less (solo) row counts for every member: no record at all, as a solo history drop sends nothing.
       assert.deepEqual(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [shownRow(null)], v2: [] }) }), {});
       assert.deepEqual(Object.keys(memberOutcomeFor(row, ctx, outcomes, { seenBy: history({ legacy: [], v2: [] }) })), ['m1', 'm2']);

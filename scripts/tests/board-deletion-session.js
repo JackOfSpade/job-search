@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import {
   permanentBoardDeletedKeys,
   rememberBoardDeletedKeysAtStart,
+  rememberSharedDeletedKeysAtStart,
+  forgetSharedDeletedKeys,
   resetBoardDeletionSessionForTests,
 } from '../../shared/src/utils/boardDeletionSession.js';
 
@@ -128,6 +130,16 @@ export default [
       assert.deepStrictEqual(permanentBoardDeletedKeys('b1', ['a']), []);
       rememberBoardDeletedKeysAtStart('b1', ['z']);
       assert.deepStrictEqual(permanentBoardDeletedKeys('b1', ['a', 'z']), ['z']);
+    }),
+  },
+  {
+    name: 'shared deletions present at start are permanent; later ones and brought-back ones are not sent',
+    run: withReset(async () => {
+      rememberSharedDeletedKeysAtStart('b1', ['s1', 's2']);
+      rememberSharedDeletedKeysAtStart('b1', ['late']);
+      assert.deepStrictEqual(permanentBoardDeletedKeys('b1', ['late']), ['s1', 's2']);
+      forgetSharedDeletedKeys('b1', ['s1']);
+      assert.deepStrictEqual(permanentBoardDeletedKeys('b1', []), ['s2']);
     }),
   },
   {

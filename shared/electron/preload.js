@@ -177,6 +177,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveApplication: (args) => ipcRenderer.invoke('save-application', args),
   discardApplication: (args) => ipcRenderer.invoke('discard-application', args),
   appendJobsHistory: (args) => ipcRenderer.invoke('append-jobs-history', args),
+  jobScanMemory: (args) => ipcRenderer.invoke('job-scan-memory', args),
+  jobBoardDeletions: (args) => ipcRenderer.invoke('job-board-deletions', args),
   finalizeDisplayedJobHistory: (args) => ipcRenderer.invoke('finalize-displayed-job-history', args),
   prepareBoardJobsHistory: (args) => ipcRenderer.invoke('prepare-board-jobs-history', args),
 

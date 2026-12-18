@@ -2,13 +2,13 @@
  * Seen history for Job Search Coordinator runs: which member brief has shown
  * or judged a listing. Built on the v2 history file (jobsHistory.js).
  *
- * A listing counts as already seen for a member when a legacy (brief-less)
- * row covers it, which counts for every brief; when a v2 'shown' row for that
- * member covers it, whatever the member's brief now says (solo's history is
- * brief-less too, so editing a brief never re-shows a listing); or when a v2
- * 'judged' row for that member carries one of the member's CURRENT keys, so
- * editing a brief re-opens listings the new wording never judged. Used by the
- * Search run, by source recovery and by Board intake.
+ * Seen history is global across cards and countries. A listing counts as
+ * already seen for a member when a legacy (brief-less) row covers it; when any
+ * v2 'shown' row covers it, whichever brief wrote it and whatever the member's
+ * brief now says; or when a v2 'judged' row, whichever brief wrote it, carries
+ * one of the member's CURRENT keys (same criteria, same verdict), so editing a
+ * brief re-opens listings the new wording never judged. Used by the Search
+ * run, by source recovery and by Board intake.
  */
 import fs from 'node:fs';
 import {
@@ -22,8 +22,6 @@ import {
   loadJobsHistoryV2,
 } from './jobsHistory.js';
 import { logger } from '../logger.js';
-
-const CURRENT = 'current';
 
 /** A member snapshot as briefKeyFor expects it. */
 function keyInput(member) {
@@ -67,17 +65,24 @@ export async function loadCoordinatorHistory(canvasFilePath) {
 
 /**
  * The history rows a SOLO run of Job Search node `nodeId` must treat as seen:
- * the legacy rows plus the v2 'shown' rows the Coordinator recorded for that
- * node (a member id is its Job Search node id), so a member detached from its
- * Coordinator does not forget what the Coordinator showed. 'judged' rows stay
- * out: they are brief-keyed and a solo run never records them.
+ * the legacy rows plus every v2 'shown' row, whichever brief recorded it
+ * (seen history is global across cards and countries), so a member detached
+ * from its Coordinator does not forget what any Coordinator brief showed.
+ * 'judged' rows stay out: they are brief-keyed and a solo run never records them.
  */
-export function soloSeenRows({ legacy = [], v2 = [] } = {}, nodeId) {
+const soloRowsCache = new WeakMap();
+export function soloSeenRows(history = {}, nodeId) {
+  const { legacy = [], v2 = [] } = history || {};
   const base = Array.isArray(legacy) ? legacy : [];
   if (typeof nodeId !== 'string' || !nodeId) return base;
-  const shown = (Array.isArray(v2) ? v2 : []).filter(row => row?.brief === nodeId && row.state === 'shown')
+  // The answer no longer depends on the node, so the (large) row list is built once per loaded history.
+  const cached = history && typeof history === 'object' ? soloRowsCache.get(history) : null;
+  if (cached && cached.base === base && cached.v2 === v2) return cached.rows;
+  const shown = (Array.isArray(v2) ? v2 : []).filter(row => row?.state === 'shown')
     .map(({ seen_date, source, company, title, location, url }) => ({ seen_date, source, company, title, location, url }));
-  return shown.length > 0 ? [...base, ...shown] : base;
+  const rows = shown.length > 0 ? [...base, ...shown] : base;
+  if (history && typeof history === 'object') soloRowsCache.set(history, { base, v2, rows });
+  return rows;
 }
 
 /** loadSoloSeenHistory(canvasFilePath, nodeId) => rows a solo run of that node treats as seen (see soloSeenRows). */
@@ -87,8 +92,9 @@ export async function loadSoloSeenHistory(canvasFilePath, nodeId) {
 
 /**
  * job => { seen, unseenMembers } where `seen` means every member has seen it.
- * A member's 'shown' rows always count; its 'judged' rows only while their key
- * is still current for it. `shownOnly` ignores 'judged' rows (a listing the Board
+ * A 'shown' row counts for every member, whichever brief wrote it; a 'judged'
+ * row counts for a member only when its key is one of that member's CURRENT
+ * keys, whichever brief wrote it. `shownOnly` ignores 'judged' rows (a listing the Board
  * already holds is not hidden by an earlier verdict about its older content);
  * `judgedKinds` keeps only those kinds of 'judged' row.
  */
@@ -106,15 +112,52 @@ function seenQuestion(members, { shownOnly = false, judgedKinds = null } = {}) {
   return { list, keysByMember, shownOnly: shownOnly === true };
 }
 
-function seenMatcherFor({ list, keysByMember, shownOnly }, { legacy = [], v2 = [] } = {}, legacyIndex = null) {
-  const currentRows = v2
-    .filter(row => keysByMember.has(row.brief) && !(shownOnly && row.state !== 'shown') && (row.state === 'shown' || keysByMember.get(row.brief).has(row.briefKey)))
-    .map(row => ({ ...row, briefKey: CURRENT }));
-  const match = createBriefSeenMatcher(legacy, currentRows, list.map(member => ({ brief: member.memberId, briefKey: CURRENT })), { legacyIndex });
+/** An index over `rows` as a `job => boolean` test (a row of the index covers the job). */
+function hitTest(rows, legacyIndex = null) {
+  const match = createBriefSeenMatcher(rows, [], [{ brief: 'any', briefKey: '' }], { legacyIndex: legacyIndex || legacySeenIndex(rows) });
+  return job => match(job).seen === true;
+}
+
+/** Per history object: the shown rows indexed once, the judged rows grouped by key (indexed on first use). */
+const sharedIndexes = new WeakMap();
+function indexesFor(history) {
+  let shared = history && typeof history === 'object' ? sharedIndexes.get(history) : null;
+  if (shared) return shared;
+  const shown = [];
+  const judgedByKey = new Map();
+  for (const row of Array.isArray(history?.v2) ? history.v2 : []) {
+    if (row?.state === 'shown') shown.push(row);
+    else if (row?.state === 'judged') {
+      const rows = judgedByKey.get(row.briefKey);
+      if (rows) rows.push(row); else judgedByKey.set(row.briefKey, [row]);
+    }
+  }
+  const tests = new Map();
+  shared = {
+    shownHit: null,
+    shown,
+    judgedHit: key => {
+      if (!tests.has(key)) tests.set(key, judgedByKey.has(key) ? hitTest(judgedByKey.get(key)) : null);
+      return tests.get(key);
+    },
+  };
+  if (history && typeof history === 'object') sharedIndexes.set(history, shared);
+  return shared;
+}
+
+function seenMatcherFor({ list, keysByMember, shownOnly }, history, legacyIndex = null) {
+  const shared = indexesFor(history);
+  const legacyHit = hitTest(Array.isArray(history?.legacy) ? history.legacy : [], legacyIndex);
   return job => {
     if (list.length === 0) return { seen: false, unseenMembers: [] };
-    const result = match(job);
-    return { seen: result?.seen === true, unseenMembers: Array.isArray(result?.unseenMembers) ? result.unseenMembers : [] };
+    // Legacy rows and every 'shown' row count for every member, whichever brief wrote them.
+    if (legacyHit(job)) return { seen: true, unseenMembers: [] };
+    shared.shownHit ||= hitTest(shared.shown);
+    if (shared.shownHit(job)) return { seen: true, unseenMembers: [] };
+    const unseenMembers = shownOnly ? list.map(member => member.memberId) : list
+      .filter(member => ![...keysByMember.get(member.memberId)].some(key => shared.judgedHit(key)?.(job)))
+      .map(member => member.memberId);
+    return { seen: unseenMembers.length === 0, unseenMembers };
   };
 }
 

@@ -43,8 +43,9 @@ import {
   waitForRendererCommitFrame,
 } from '../../../../shared/src/nodes/jobsearch/manualAiRunReceipts';
 import { deleteChildrenByHubId } from '../../../../shared/src/nodes/_shared/hubChildCleanup';
+import { unionKeys, planDeletionSync, isOrphanOriginCard, mergeKeptCards } from './jobboard/jobBoardSharedMemory.js';
 import { addBoardDeletedJobKeys, boardDeletedJobKeys, dropDeletedFromBuild, splitBoardDeletedJobs } from '../../../../shared/src/utils/jobListingIdentity.js';
-import { permanentBoardDeletedKeys, rememberBoardDeletedKeysAtStart } from '../../../../shared/src/utils/boardDeletionSession.js';
+import { forgetSharedDeletedKeys, permanentBoardDeletedKeys, rememberBoardDeletedKeysAtStart, rememberSharedDeletedKeysAtStart } from '../../../../shared/src/utils/boardDeletionSession.js';
 import { JobBoardStreamStatus } from './jobboard/JobBoardStreamStatus.jsx';
 import { isJobSearchModuleNode } from '../../../../shared/src/utils/jobModuleLinks.js';
 import { holdJobBoardIntake, jobBoardHiddenKeysWithoutCombine, jobBoardIntakeDeletedRowKeys, jobBoardIntakeHasCandidates, jobBoardIntakeModuleInput, jobBoardIntakeSnapshot, jobBoardIntakeVersion, setJobBoardIntakeCandidates, setJobBoardIntakeState, subscribeJobBoardIntake } from '../utils/jobBoardIntakeCache.js';
@@ -400,6 +401,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   const combineRunRef = useRef(null);
   const refreshNodes = nav?.enumerateAllNodes || getNodes;
   const refreshEdges = nav?.enumerateAllEdges || getEdges;
+  // A card whose source module is truly gone (absent from every canvas level). Without the
+  // all-levels enumeration nothing is called deleted, so a moved module never counts.
+  const isDeletedOriginCard = card => !!nav?.enumerateAllNodes && isOrphanOriginCard(card, nav.enumerateAllNodes(), id);
   const refreshNode = nodeId => refreshNodes().find(node => node.id === nodeId);
   const { runRef: officialPostingRefreshRunRef, refreshing: officialPostingRefreshing,
     progress: officialPostingProgress, start: refreshOfficialPostings, retryIncomplete: retryIncompleteOfficialPostings,
@@ -981,7 +985,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     }
     document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
     // A card tied to an application outlives its listing, as it does in Combine.
-    const applicationCardIds = getNodes().filter(node => node?.data?.hubId === id && isProtectedJobCard(node)).map(node => node.id);
+    const applicationCardIds = getNodes().filter(node => node?.data?.hubId === id && (isProtectedJobCard(node) || isDeletedOriginCard(node))).map(node => node.id);
     clearBoardChildren({ preserveNodeIds: applicationCardIds });
     const perModule = liveInputs.completed.map((m) => ({ label: m.label, count: 0, sourceCount: m.count }));
     updateGlobal(id, {
@@ -1798,13 +1802,57 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
   dismissedKeysRef.current = data.dismissedJobKeys;
   // The deleted keys the Board starts this app run with are the baseline whose deletion is already permanent.
   useEffect(() => { rememberBoardDeletedKeysAtStart(id, dismissedKeysRef.current); }, [id]);
+  // The canvas-level deleted-listing list shared by every Board (survives deleting a Board).
+  const sharedDeletedKeysRef = useRef([]);
+  const sharedDeletionsLoadRef = useRef(null);
+  const loadSharedDeletions = useCallback(() => {
+    if (!sharedDeletionsLoadRef.current) {
+      sharedDeletionsLoadRef.current = (async () => {
+        try {
+          const res = await window.electronAPI?.jobBoardDeletions?.({ canvasFilePath, op: 'load' });
+          sharedDeletedKeysRef.current = unionKeys(sharedDeletedKeysRef.current, res?.keys);
+          // A listing this Board still holds a card for is never treated as deleted.
+          rememberSharedDeletedKeysAtStart(id, boardDeletedJobKeys(res?.keys, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)));
+        } catch (err) {
+          EventLogger.log(`[JobBoard] shared deleted list load failed id=${id}: ${err?.message || err}`);
+        }
+      })();
+    }
+    return sharedDeletionsLoadRef.current;
+  }, [canvasFilePath, getNodes, id]);
+  useEffect(() => { sharedDeletionsLoadRef.current = null; void loadSharedDeletions(); }, [loadSharedDeletions]);
+  const allDeletedKeys = useCallback((own) => unionKeys(sharedDeletedKeysRef.current, own), []);
+  // Own list changes go to the shared list; first mount only publishes.
+  const prevDismissedRef = useRef({ first: true, keys: undefined });
+  useEffect(() => {
+    const prev = prevDismissedRef.current;
+    const plan = planDeletionSync(prev.keys, data.dismissedJobKeys, prev.first);
+    prevDismissedRef.current = { first: false, keys: data.dismissedJobKeys };
+    if (plan.add.length === 0 && plan.remove.length === 0) return;
+    const api = window.electronAPI?.jobBoardDeletions;
+    if (!api) return;
+    const send = async () => {
+      try {
+        // Load first, so a late load result cannot bring a removed key back.
+        await loadSharedDeletions();
+        forgetSharedDeletedKeys(id, plan.remove);
+        const removedSet = new Set(plan.remove);
+        sharedDeletedKeysRef.current = unionKeys(sharedDeletedKeysRef.current.filter(k => !removedSet.has(k)), plan.add);
+        if (plan.add.length > 0) await api({ canvasFilePath, op: 'add', keys: plan.add });
+        if (plan.remove.length > 0) await api({ canvasFilePath, op: 'remove', keys: plan.remove });
+      } catch (err) {
+        EventLogger.log(`[JobBoard] shared deleted list update failed id=${id}: ${err?.message || err}`);
+      }
+    };
+    void send();
+  }, [data.dismissedJobKeys, canvasFilePath, id, loadSharedDeletions]);
   // The deleted keys the last finished Combine started with (set by the Combine).
   const deletedThroughCombineRef = useRef([]);
   // The listings the last build held in reserve (its shown grouping could not be read): the host expires them after 14 days. Null until a build in this window.
   const reserveListingKeysRef = useRef(null);
   // A stopped Board with deleted cards whose rows wait for a Combine: it combines on its own (nothing else would start one).
   const [deletionsAwaitCombine, setDeletionsAwaitCombine] = useState(false);
-  const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(dismissedKeysRef.current, getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [getNodes, id]);
+  const deletedNotHeldByCards = useCallback(() => boardDeletedJobKeys(allDeletedKeys(dismissedKeysRef.current), getNodes().filter(node => node?.type === 'jobcard' && node.data?.hubId === id)), [allDeletedKeys, getNodes, id]);
   // An empty Board brings in any reserve on the next rebuild and frees space if it is full.
   const autoFillUrgentTrimRef = useRef(false);
   // Read from the store so the effect below runs again when a card stops showing without a deletion (a rescore below 70, a posting found closed).
@@ -2293,13 +2341,20 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // A card brought back (Undo) after the host dropped its deleted listing's row keeps its own
       // canvas data, as a protected card does: nothing rebuilds the row or scores it again.
       const droppedRowKeys = jobBoardIntakeDeletedRowKeys(id);
-      const protectedBoardCards = existingBoardCards.filter(card => isProtectedJobCard(card)
-        || (typeof card?.data?.listingStreamKey === 'string' && droppedRowKeys.has(card.data.listingStreamKey)));
+      // Cards of a deleted module are kept the same way: own data, never rebuilt or scored again.
+      const protectedBoardCards = mergeKeptCards(existingBoardCards.filter(card => isProtectedJobCard(card)
+        || (typeof card?.data?.listingStreamKey === 'string' && droppedRowKeys.has(card.data.listingStreamKey))),
+      existingBoardCards.filter(card => isDeletedOriginCard(card)));
       const candidateCountBeforeDismissal = union.length;
       // A card the user deleted from this Board stays deleted: its listing
       // keys are saved on the Board and matching rows are left out here. A
       // listing that still has a card on the Board is never left out.
-      const dismissedJobKeysAtCombine = boardDeletedJobKeys(getNode(id)?.data?.dismissedJobKeys, existingBoardCards);
+      await loadSharedDeletions();
+      // Own deleted keys plus the shared list, each through the live-card filter.
+      const dismissedJobKeysAtCombine = unionKeys(
+        boardDeletedJobKeys(getNode(id)?.data?.dismissedJobKeys, existingBoardCards),
+        boardDeletedJobKeys(sharedDeletedKeysRef.current, existingBoardCards),
+      );
       const deletedSplit = splitBoardDeletedJobs(union, dismissedJobKeysAtCombine);
       union = deletedSplit.kept;
       mergeStats.deletedRemoved = deletedSplit.removed.length;
@@ -2418,7 +2473,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
             return { status: 'not-ready', error: 'Unlock this Job Board first.' };
           }
           // The re-check can take minutes; a card that gained an application meanwhile stays.
-          const liveApplicationCardIds = getNodes().filter(node => node?.data?.hubId === id && isProtectedJobCard(node)).map(node => node.id);
+          const liveApplicationCardIds = getNodes().filter(node => node?.data?.hubId === id && (isProtectedJobCard(node) || isDeletedOriginCard(node))).map(node => node.id);
           document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
           clearBoardChildren({ preserveNodeIds: liveApplicationCardIds });
           updateGlobal(id, {
@@ -2734,6 +2789,9 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // A Generate still checking its posting has no pointer on the card yet.
       const liveProtectedBoardCards = getNodes().filter(
         node => node?.data?.hubId === id && node.type === 'jobcard' && (isProtectedJobCard(node)
+          || protectedBoardCards.some(card => card.id === node.id)
+          // Its Search may have been deleted while this Combine ran.
+          || (typeof isDeletedOriginCard === 'function' && isDeletedOriginCard(node))
           || getRunningApplicationDocument(node.id)),
       );
       // A card that already shows one of these rows is kept, so an application
@@ -2741,7 +2799,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
       // (or a planned card that is gone) makes this plan unusable.
       const liveCardsAtFence = getNodes().filter(node => node?.type === 'jobcard' && node?.data?.hubId === id);
       // A card the user deleted while this build ran must not be made again.
-      const deletedDuringBuild = dropDeletedFromBuild(union, bucketTree, boardDeletedJobKeys(getNode(id)?.data?.dismissedJobKeys, liveCardsAtFence));
+      const deletedDuringBuild = dropDeletedFromBuild(union, bucketTree, boardDeletedJobKeys(typeof allDeletedKeys === 'function' ? allDeletedKeys(getNode(id)?.data?.dismissedJobKeys) : getNode(id)?.data?.dismissedJobKeys, liveCardsAtFence));
       if (!deletedDuringBuild.usable) {
         autoResumedManualAiRunRef.current = null;
         await completeManualAiRun(manualAiRunId);
@@ -3986,8 +4044,8 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     const startedAt = Date.now();
     const liveNodes = getNodes();
     const plan = planBoardPreferenceRestore({
-      baseline, liveNodes, hubId: id, deletedKeys: boardNode.data?.dismissedJobKeys,
-      isProtected: card => isProtectedJobCard(card) || !!getRunningApplicationDocument(card.id),
+      baseline, liveNodes, hubId: id, deletedKeys: allDeletedKeys(boardNode.data?.dismissedJobKeys),
+      isProtected: card => isProtectedJobCard(card) || isDeletedOriginCard(card) || !!getRunningApplicationDocument(card.id),
     });
     if (plan.fallback) {
       EventLogger.log(`[JobBoard] preferences cleared, kept Board not restored id=${id} reason=${plan.fallback}`);
@@ -4062,7 +4120,7 @@ export const JobBoardNode = React.memo(function JobBoardNode({ id, data }) {
     if (live.ready.length > 0) return handleCombine({ preferencesJustApplied: true });
     // The searches' own rules pass nothing, so the override's cards have no source left.
     document.dispatchEvent(new CustomEvent('canvas-take-snapshot'));
-    const applicationCardIds = getNodes().filter(node => node?.data?.hubId === id && isProtectedJobCard(node)).map(node => node.id);
+    const applicationCardIds = getNodes().filter(node => node?.data?.hubId === id && (isProtectedJobCard(node) || isDeletedOriginCard(node))).map(node => node.id);
     clearBoardChildren({ preserveNodeIds: applicationCardIds });
     updateGlobal(id, {
       hubState: 'done', resultCount: applicationCardIds.length, moduleCount: live.completed.length,

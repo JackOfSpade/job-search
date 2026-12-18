@@ -72,8 +72,18 @@ export function jobAppBigQueryFolders({ sharedRoot, userData }) {
     { store: `folder:${own}/application-improvement`, dir: path.join(userData, 'application-improvement') },
     // After the research cache, so `.find(spec => spec.files)` still finds it first.
     jobStreamsFolderSpec({ sharedRoot }),
+    // Before seen history: existing tests keep that spec last.
+    ...sharedMemoryFolderSpecs({ sharedRoot }),
     seenHistoryFolderSpec({ sharedRoot }),
   ];
+}
+
+/** Shared job memory files (ipc/jobSharedMemory.js), one spec per file in the shared folder. */
+export const SHARED_MEMORY_FILES = Object.freeze(['job-scan-memory.json', 'job-board-deletions.json']);
+
+export function sharedMemoryFolderSpecs({ sharedRoot }) {
+  const shared = path.basename(sharedRoot);
+  return SHARED_MEMORY_FILES.map(file => ({ store: `folder:${shared}/${file}`, dir: sharedRoot, files: [file], shared: true }));
 }
 
 /** Seen history's three files in the shared folder (ipc/jobsHistory.js). */

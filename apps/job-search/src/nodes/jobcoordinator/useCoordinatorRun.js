@@ -31,6 +31,7 @@ import { admitCoordinatorMembers } from './admission';
 import { buildResumePayload, changedPreferencesMemberIds, COORDINATOR_PREFERENCES_CHANGED_NOTE, coordinatorQuitDisposition, frozenResumeMembers, isOwnIncompleteOffer } from './recovery';
 import { buildStagedCollectionPatch, commitMemberCoverage, countJobsBySource, isScanDateStallUnexpected, splitStalledSources, stalledMemberSources } from './coverage';
 import { planMemberCooldowns, describeCooldownPlan } from './cooldown';
+import { adoptScanMemory } from '../jobsearch/useScanMemory.js';
 import { buildCoordinatorSearchPayload, buildMemberSnapshot, coordinatorRunIdentity, memberLabel, memberRunSettings, memberSearchWindows, unionSourceWindows } from './memberSnapshot';
 import { buildPassMemberData, passPatchToCardPatch, splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses';
 import { applyFrozenMemberWindows, buildPreSearchMarker, countMemberCards, markerHasCardMember, notePendingStep, preSearchProfileMismatch, readPreSearchMarker, resolvePreSearchRecovery, settlePendingStep } from './preSearchMarker';
@@ -584,6 +585,23 @@ export function useCoordinatorRun({
         failRun('This Coordinator became unavailable while it was queued.', priorState);
         return outcome('not-ready');
       }
+      // Adopt newer shared scan memory into every member before windows and queries are computed.
+      const adoptedMemberIds = [];
+      for (const memberId of getCoordinatorMembers(id, getNodes(), getEdges())) {
+        const before = getNode(memberId)?.data;
+        if (await adoptScanMemory({ canvasFilePath, nodeId: memberId, getNode, updateGlobal, careerSnapshotId: turn.careerSnapshotId })) {
+          adoptedMemberIds.push({ memberId, before });
+        }
+      }
+      if (adoptedMemberIds.length > 0 && !cancelled()) {
+        // Admission and windows must read the adopted data, not a stale render.
+        await waitForJobRendererCommit({
+          isCurrent: () => !cancelled(),
+          isCommitted: () => adoptedMemberIds.every(({ memberId, before }) => getNode(memberId)?.data !== before),
+          waitForFrame: waitForRendererCommitFrame,
+        });
+      }
+      if (cancelled()) return outcome('cancelled');
       // Members are frozen here, at the turn, and every one is checked again.
       const admission = admitCoordinatorMembers(getCoordinatorMembers(id, getNodes(), getEdges()), getNode, { coordinatorData: turn });
       if (!admission.ok) {

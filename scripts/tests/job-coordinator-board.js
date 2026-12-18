@@ -524,6 +524,33 @@ export default [
     },
   },
   {
+    name: 'board intake: a solo Board treats a shown row another card (or a card#ca location) recorded as seen too',
+    async run() {
+      const dir = tempDir();
+      try {
+        configureSharedAppDataRoot(dir);
+        const handlers = new Map();
+        registerBoardIntakeHandlers({ handleSafe: (channel, fn) => handlers.set(channel, fn), resolvePinnedScoringInputForHandler: async () => null, runScoreBatch: async () => [], runGapReview: async () => null });
+        const canvasFilePath = path.join(dir, 'canvas.json');
+        fs.writeFileSync(canvasFilePath, '{}');
+        const { recordCoordinatorShown } = await import('../../shared/electron/ipc/jobCoordinatorHistory.js');
+        const member = { memberId: 'other-card#ca', jobPreferences: 'p', jobPreferencePlan: { titles: ['Engineer'] } };
+        await recordCoordinatorShown(canvasFilePath, [{ job: job(1), member }]);
+        const streamRoot = path.join(dir, 'job-listing-streams');
+        const { jobListingStreamRoot } = await import('../../shared/electron/ipc/sharedAppData.js');
+        await appendJobListingStreamRecords(jobListingStreamRoot(), 'solo-1', [
+          { type: 'status', code: 'run-started', runId: 'r', run: { careerSnapshotId: CAREER, jobPreferences: 'p', jobPreferencePlan: { titles: ['Engineer'] } } },
+          { type: 'listing', runId: 'r', sourceId: 'indeed', job: job(1) },
+          { type: 'listing', runId: 'r', sourceId: 'indeed', job: job(2, { snippet: 'short' }) },
+        ], { now: T0 });
+        void streamRoot;
+        const result = await handlers.get('board-intake-step')({}, { canvasFilePath, nodeId: 'board-1', streamIds: ['solo-1'] }, new AbortController().signal);
+        assert.equal(result.success, true);
+        assert.equal(result.counts.seen, 1, 'a listing shown for another card is already seen');
+      } finally { configureSharedAppDataRoot(null); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'board intake handlers: a Coordinator stream status is shown on its members, and a member keeps its own',
     async run() {
       const dir = tempDir();

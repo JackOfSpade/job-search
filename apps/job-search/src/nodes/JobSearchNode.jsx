@@ -1,5 +1,6 @@
 import { waitForJobRendererCommit } from '../utils/jobRendererCommit';
 import { buildLocationScrapeGroups } from './jobsearch/locationScrapeDates';
+import { useScanMemory } from './jobsearch/useScanMemory';
 import { LocationScrapeDates } from './jobsearch/LocationScrapeDates';
 import { settlePreFenceCanvasBatches } from '../../../../shared/src/utils/quitCommitSettle';
 import { jobWorkflowNeedsQuitPause } from '../../../../shared/src/utils/quitWorkflowPause';
@@ -684,6 +685,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   const nav = useContext(CanvasNavigationContext);
   const updateGlobal = nav?.updateNodeDataGlobally || updateNodeData;
   const canvasFilePath = nav?.currentFile || null;
+  useScanMemory({ canvasFilePath, nodeId: id, data, getNode, updateGlobal });
   const moduleRunQueue = useModuleRunQueue();
   const jobSearchCoordinator = useJobSearchCoordinator();
   const jobPreferencesHelpId = useId();

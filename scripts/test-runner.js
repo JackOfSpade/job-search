@@ -1,6 +1,9 @@
 import job_board_carry_view from './tests/job-board-carry-view.js';
+import job_shared_memory from './tests/job-shared-memory.js';
+import job_scan_memory_card from './tests/job-scan-memory-card.js';
 import settings_secret_warm from './tests/settings-secret-warm.js';
 import job_board_board_line_refill from './tests/job-board-board-line-refill.js';
+import job_board_shared_memory from './tests/job-board-shared-memory.js';
 import application_bundle_links from './tests/application-bundle-links.js';
 import application_unit_patches from './tests/application-unit-patches.js';
 import application_render_faults from './tests/application-render-faults.js';
@@ -669,7 +672,10 @@ const testGroups = [
   ['job-coordinator-solo-equivalence.js', job_coordinator_solo_equivalence],
   ['job-coordinator-solve-merge.js', job_coordinator_solve_merge],
   ['job-board-carry-view.js', job_board_carry_view],
+  ['job-shared-memory.js', job_shared_memory],
+  ['job-scan-memory-card.js', job_scan_memory_card],
   ['job-board-board-line-refill.js', job_board_board_line_refill],
+  ['job-board-shared-memory.js', job_board_shared_memory],
   ['job-board-intake-cache.js', job_board_intake_cache],
   ['board-hide-below-threshold.js', board_hide_below_threshold],
   ['board-body-trim.js', board_body_trim],

@@ -18,21 +18,39 @@ export function rememberBoardDeletedKeysAtStart(boardId, keys) {
   baselineByBoard.set(boardId, new Set(validKeys(keys)));
 }
 
-// The subset of `keys` (in order, deduplicated) deleted before this app run started.
+// Keys on the canvas-wide shared deleted list when this Board first loaded it in this app run:
+// deletions made on any Board (including a deleted one) before now, so they are permanent too.
+const sharedByBoard = new Map();
+
+export function rememberSharedDeletedKeysAtStart(boardId, keys) {
+  if (!validBoardId(boardId) || sharedByBoard.has(boardId)) return;
+  sharedByBoard.set(boardId, new Set(validKeys(keys)));
+}
+
+// A listing brought back is no longer deleted anywhere.
+export function forgetSharedDeletedKeys(boardId, keys) {
+  for (const key of validKeys(keys)) sharedByBoard.get(boardId)?.delete(key);
+}
+
+// The subset of `keys` (in order, deduplicated) deleted before this app run started,
+// followed by the shared deletions that were already there.
 export function permanentBoardDeletedKeys(boardId, keys) {
   if (!validBoardId(boardId)) return [];
   const baseline = baselineByBoard.get(boardId);
-  if (!baseline || baseline.size === 0) return [];
   const seen = new Set();
   const out = [];
   for (const key of validKeys(keys)) {
-    if (!baseline.has(key) || seen.has(key)) continue;
+    if (!baseline?.has(key) || seen.has(key)) continue;
     seen.add(key);
     out.push(key);
+  }
+  for (const key of sharedByBoard.get(boardId) || []) {
+    if (!seen.has(key)) out.push(key);
   }
   return out;
 }
 
 export function resetBoardDeletionSessionForTests() {
   baselineByBoard.clear();
+  sharedByBoard.clear();
 }

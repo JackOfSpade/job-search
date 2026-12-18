@@ -14,6 +14,8 @@ import { QUIT_RELEASE_BACKSTOP_MS, QUIT_WORK_BACKSTOP_MS, createQuitWorkGate } f
 import { createQuitSavingWindow } from './quitSavingWindow.js';
 import { configureCareerSnapshotDataRoot } from './ipc/jobs/careerInput.js';
 import { registerJobsHandlersWithDependencies } from './ipc/jobs/registration.js';
+import { handleSafe as handleSharedMemoryIpc } from './ipc/ipcUtils.js';
+import { handleJobBoardDeletions, handleJobScanMemory } from './ipc/jobSharedMemory.js';
 import { recheckClaudeUsageAfterWake } from './ipc/claudePause.js';
 import { configureSharedAppDataRoot, jobListingStreamRoot, sharedAppDataRoot } from './ipc/sharedAppData.js';
 import { runJobListingStreamMaintenance } from './ipc/jobListingStream.js';
@@ -1294,6 +1296,9 @@ if (!gotTheLock) {
     }));
     registerFilesystemHandlers();
     registerJobsHandlersWithDependencies({}, { groups: appJobHandlerGroups(), defaults: appJobHandlerDefaults() });
+    // Scan memory and Board deletions are shared: both apps serve them.
+    handleSharedMemoryIpc('job-scan-memory', async (_event, args = {}) => handleJobScanMemory(args));
+    handleSharedMemoryIpc('job-board-deletions', async (_event, args = {}) => handleJobBoardDeletions(args));
     for (const module of appModules()) module.register?.();
     registerAccountsHandlers();
     registerBugReportHandlers();

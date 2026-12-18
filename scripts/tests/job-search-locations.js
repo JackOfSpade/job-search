@@ -38,6 +38,8 @@ import {
   duplicateLocationMessage,
 } from '../../apps/job-search/src/nodes/jobsearch/searchLocationEdits.js';
 
+import { nextJobSearchWindow } from '../../shared/src/utils/jobSearchRunPrep.js';
+
 export default [
   {
     name: 'Job Search structured locations normalize US/Canada without guessing other countries',
