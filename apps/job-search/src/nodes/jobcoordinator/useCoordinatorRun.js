@@ -12,6 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { waitForJobRendererCommit } from '../../utils/jobRendererCommit';
+import { clearPauseRequested, consumePauseRequested, markResumeOnStartPatch, quitResumePatch, wasRunningAtPause } from '../../../../../shared/src/utils/resumeOnStart';
 import { getJobAuthPreflightSourceIds } from '../../utils/jobAuthPreflight';
 import { JOB_SOURCE_BY_ID } from '../../../../../shared/src/utils/constants';
 import { EventLogger } from '../../../../../shared/src/utils/EventLogger';
@@ -339,6 +340,8 @@ export function useCoordinatorRun({
     const prepared = [];
     const cardIdOf = (member) => splitPassMemberId(member.memberId).cardId;
     preparingRef.current = { memberIds: [...new Set(admitted.map(cardIdOf))], manualAiRunId };
+    // A pause note left by an earlier run must not mark this one.
+    for (const staleId of preparingRef.current.memberIds) clearPauseRequested(staleId);
     for (let index = 0; index < admitted.length; index += 1) {
       const member = admitted[index];
       const { cardId, passKey } = splitPassMemberId(member.memberId);
@@ -373,7 +376,11 @@ export function useCoordinatorRun({
           return { manualAiPreSearch: settlePendingStep(existing, { runId: manualAiRunId, memberId: member.memberId }) };
         });
       }
-      if (prep.cancelled) return { cancelled: true };
+      if (prep.cancelled) {
+        // A person's "Pause & save" on this member cancelled the hand-off (not the Coordinator's Stop/quit).
+        if (!cancelled() && consumePauseRequested(cardId)) write(markResumeOnStartPatch(id));
+        return { cancelled: true };
+      }
       if (prep.superseded) return { superseded: true, memberId: member.memberId };
       // The member's own card shows the role lock and queries a solo run would leave.
       updateGlobal(cardId, (node) => (
@@ -579,7 +586,7 @@ export function useCoordinatorRun({
         onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
       });
       noteLaneGranted();
-      write({ queuedModuleRun: null });
+      write({ queuedModuleRun: null, resumeOnStart: false });
       const turn = getNode(id)?.data;
       if (!turn || turn.locked || isJobWorkflowDeletionPending(id)) {
         failRun('This Coordinator became unavailable while it was queued.', priorState);
@@ -867,7 +874,7 @@ export function useCoordinatorRun({
         onStart: () => { if (cancelled() || isJobWorkflowDeletionPending(id)) throw new Error('Node deleted'); },
       });
       noteLaneGranted();
-      write({ queuedModuleRun: null });
+      write({ queuedModuleRun: null, resumeOnStart: false });
       // The offer can be replaced while this waits its turn; bind to the saved run as it is now.
       const offer = await window.electronAPI.peekJobRun({ canvasFilePath, nodeId: id });
       if (cancelled()) return outcome('cancelled');
@@ -1014,7 +1021,7 @@ export function useCoordinatorRun({
       }
       EventLogger.log(`[JobCoordinator][${id}] Stopped the saved run ${offer.runId}, which had gathered no listings`);
       resetInFlightSourceCards();
-      write({ savedRunId: null });
+      write({ savedRunId: null, resumeOnStart: false });
       return { success: true };
     } catch (error) {
       EventLogger.error(`[JobCoordinator][${id}] Stopping the saved run failed:`, error);
@@ -1049,7 +1056,7 @@ export function useCoordinatorRun({
       if (cancelledQueued && ownTurnQueued) {
         EventLogger.log(`[JobCoordinator][${id}] Stopped while queued cause=${cause} waited=${secondsSince(queuedAtRef.current)}s`);
         queuedAtRef.current = null;
-        write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty' });
+        write({ queuedModuleRun: null, hubState: live.lastRunSummary ? 'done' : 'empty', ...(cause === 'app-quit' ? {} : { resumeOnStart: false }) });
         return { success: true };
       }
       if (cancelledQueued) EventLogger.log(`[JobCoordinator][${id}] Stop cancelled ${cancelledQueued} waiting Solve(s) cause=${cause}; pausing the run`);
@@ -1089,10 +1096,12 @@ export function useCoordinatorRun({
       // not applied under the saved run in that gap (2026-12-10 report).
       setResumeOfferChecked(false);
       const stoppedRunId = acknowledgement?.runId || jobRunIdRef.current || null;
+      // Only an acknowledged quit pause resumes by itself after restart; any Stop clears the marker.
+      const resumeMark = cause === 'app-quit' ? quitResumePatch(id, wasRunningAtPause(live.hubState, hubStateRef.current)) : { resumeOnStart: false };
       write(keepPausedRun
-        ? { queuedModuleRun: null, errorMessage: null, ...(stoppedRunId ? { savedRunId: stoppedRunId } : {}) }
+        ? { queuedModuleRun: null, errorMessage: null, ...resumeMark, ...(stoppedRunId ? { savedRunId: stoppedRunId } : {}) }
         : {
-          hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null,
+          hubState: live.lastRunSummary ? 'done' : 'empty', queuedModuleRun: null, errorMessage: null, ...resumeMark,
           ...(stoppedRunId ? { savedRunId: stoppedRunId } : {}),
         });
       resetInFlightSourceCards();

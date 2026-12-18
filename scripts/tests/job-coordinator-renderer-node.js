@@ -55,6 +55,7 @@ import { getSearchLocation } from '../../shared/src/utils/jobSearchLocations.js'
 import { cardTagsSearchCountry, listCardPasses, multiLocationSearchCountry } from '../../shared/src/utils/jobSearchPasses.js';
 import { sanitizeNodesForSave } from '../../shared/src/utils/serializationUtils.js';
 import { jobWorkflowNeedsQuitPause, savedWorkflowQuitPausePatch } from '../../shared/src/utils/quitWorkflowPause.js';
+import { notePauseRequested, clearPauseRequested, consumePauseRequested, markResumeOnStartPatch, quitResumePatch, wasRunningAtPause, resetResumeOnStartForTests, shouldAutoResumeOnStart } from '../../shared/src/utils/resumeOnStart.js';
 import { buildSourceCardElements } from '../../apps/job-search/src/nodes/jobcoordinator/spawnCards.js';
 import { admitCoordinatorMembers } from '../../apps/job-search/src/nodes/jobcoordinator/admission.js';
 import {
@@ -538,6 +539,56 @@ export default [
     },
   },
   {
+    name: 'resume on start: marked in this process never auto resumes, a previous process marker does; quit patch and stop() mark correctly',
+    async run() {
+      resetResumeOnStartForTests();
+      // A marker persisted by an earlier process resumes; one set in this process does not.
+      assert.equal(shouldAutoResumeOnStart('c-old', { resumeOnStart: true }), true);
+      assert.equal(shouldAutoResumeOnStart('c-old', { resumeOnStart: false }), false);
+      assert.equal(shouldAutoResumeOnStart('c-old', {}), false);
+      assert.deepEqual(markResumeOnStartPatch('c-new'), { resumeOnStart: true });
+      assert.equal(shouldAutoResumeOnStart('c-new', { resumeOnStart: true }), false, 'same-process pause never auto resumes');
+      assert.equal(shouldAutoResumeOnStart('c-old', { resumeOnStart: true }), true, 'other cards are unaffected');
+      resetResumeOnStartForTests();
+      assert.equal(shouldAutoResumeOnStart('c-new', { resumeOnStart: true }), true);
+      // The hidden-node quit fallback marks search-run owners only.
+      const coordinatorPatch = savedWorkflowQuitPausePatch({ id: 'qc', type: 'jobcoordinator', data: { hubState: 'searching' } }, { paused: true });
+      assert.equal(coordinatorPatch.resumeOnStart, true);
+      assert.equal(savedWorkflowQuitPausePatch({ id: 'qh', type: 'jobhub', data: { hubState: 'searching' } }, { paused: true }).resumeOnStart, true);
+      // A quit after a person's Stop interrupted nothing: no resumeOnStart key at all.
+      const stoppedData = { hubState: 'done', resumeOnStart: false, manualAiResume: { runId: 'r', pausedByUser: true } };
+      for (const type of ['jobhub', 'jobcoordinator']) {
+        assert.equal('resumeOnStart' in savedWorkflowQuitPausePatch({ id: 'qs', type, data: stoppedData }, { paused: true }), false, `stopped ${type}`);
+      }
+      assert.deepEqual(quitResumePatch('qx', false), {});
+      assert.deepEqual(quitResumePatch('qx', true), { resumeOnStart: true });
+      assert.equal(wasRunningAtPause('done', 'searching'), true);
+      assert.equal(wasRunningAtPause('done', undefined), false);
+      assert.equal('resumeOnStart' in savedWorkflowQuitPausePatch({ id: 'qb', type: 'jobboard', data: { boardScanResume: { boardRunId: 'b' } } }, { paused: true }), false);
+      assert.equal(shouldAutoResumeOnStart('qc', { resumeOnStart: true }), false, 'the quit fallback records the node in this process');
+      resetResumeOnStartForTests();
+      // A member's Pause & save note is consumed once and cleared by a person's cancel.
+      assert.equal(consumePauseRequested('pm'), false, 'no note yet');
+      notePauseRequested('pm');
+      assert.equal(consumePauseRequested('pm'), true);
+      assert.equal(consumePauseRequested('pm'), false, 'consumed only once');
+      notePauseRequested('pm');
+      clearPauseRequested('pm');
+      assert.equal(consumePauseRequested('pm'), false, 'clear removes the note');
+      notePauseRequested('pm2');
+      resetResumeOnStartForTests();
+      assert.equal(consumePauseRequested('pm2'), false, 'reset clears notes');
+      const prepSrc = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      assert.ok(prepSrc.includes('if (!cancelled() && consumePauseRequested(cardId)) write(markResumeOnStartPatch(id));'), 'prepareMembers marks on a consumed pause request');
+      // stop(): only an app-quit marks; every other cause clears.
+      const run = fs.readFileSync('apps/job-search/src/nodes/jobcoordinator/useCoordinatorRun.js', 'utf8');
+      const stopFn = run.slice(run.indexOf('const stop = useCallback('), run.indexOf('const pauseForQuit = useCallback('));
+      assert.ok(stopFn.includes("const resumeMark = cause === 'app-quit' ? quitResumePatch(id, wasRunningAtPause(live.hubState, hubStateRef.current)) : { resumeOnStart: false };"));
+      assert.equal(stopFn.split('...resumeMark').length - 1, 2, 'both acknowledged-stop writes carry the mark or the clear');
+      assert.ok(stopFn.includes("...(cause === 'app-quit' ? {} : { resumeOnStart: false })"), 'a Stop while queued clears');
+    },
+  },
+  {
     name: 'coordinator node: resume surface, quit registration, paused-run guard, member Stop, early-skip coverage',
     async run() {
       const read = file => fs.readFileSync(`apps/job-search/src/nodes/jobcoordinator/${file}`, 'utf8');
@@ -954,7 +1005,7 @@ export default [
       const build = ({ live, hubState = live.hubState, queue, cause = 'app-quit' }) => {
         const state = { live, writes: [], pauses: [], revokes: 0, resets: 0, logs: [] };
         state.stop = new Function('scope', `with (scope) { return (${body}); }`)({
-          id: 'B', cause, canvasFilePath: '/c.canvas',
+          id: 'B', cause, canvasFilePath: '/c.canvas', quitResumePatch, wasRunningAtPause,
           getNode: () => ({ data: state.live }),
           hubStateRef: ref(hubState), queuedAtRef: ref(null), jobRunIdRef: ref('run-b'),
           preparingRef: ref({ memberIds: [], manualAiRunId: null }),

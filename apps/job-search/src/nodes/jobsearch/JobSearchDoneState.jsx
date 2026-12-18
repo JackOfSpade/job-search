@@ -227,7 +227,7 @@ export function JobSearchDoneState({
   // the enabled platforms and their per-platform coverage; the done state just
   // shows it beside "Last scraped".
   catchUpText = null,
-  // Per-location date groups (two or more locations); see locationScrapeDates.js.
+  // Per-location date groups (two or more locations); see locationScrapeGroups.js.
   locationScrapeGroups = null,
 }) {
   const { addToast } = useToast();

@@ -27,7 +27,7 @@ import { formatCompletionTimestamp } from '../../shared/src/utils/completionTime
 import {
   buildLocationScrapeGroups,
   computeLocationScrapeDates,
-} from '../../apps/job-search/src/nodes/jobsearch/locationScrapeDates.js';
+} from '../../apps/job-search/src/nodes/jobsearch/locationScrapeGroups.js';
 import {
   newExtraLocation,
   persistableExtraLocations,
@@ -39,6 +39,30 @@ import {
 } from '../../apps/job-search/src/nodes/jobsearch/searchLocationEdits.js';
 
 import { nextJobSearchWindow } from '../../shared/src/utils/jobSearchRunPrep.js';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SOURCE_EXTENSION = /\.(?:js|jsx|mjs|cjs|ts|tsx)$/;
+
+function findCaseCollidingModules(dir, collisions = []) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const byKey = new Map();
+  for (const entry of entries) {
+    if (entry.name === 'node_modules') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      findCaseCollidingModules(full, collisions);
+    } else if (SOURCE_EXTENSION.test(entry.name)) {
+      const key = entry.name.replace(SOURCE_EXTENSION, '').toLowerCase();
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(full);
+    }
+  }
+  for (const paths of byKey.values()) {
+    if (paths.length > 1) collisions.push(paths);
+  }
+  return collisions;
+}
 
 export default [
   {
@@ -334,6 +358,17 @@ export default [
         now,
       });
       assert(single[0].nextSearchWindowDescription === cardOnly.nextSearchWindowDescription, 'single location next scan matches the card computation');
+    },
+  },
+  {
+    name: 'Source modules in one directory never differ only by case (case-insensitive filesystems)',
+    run: () => {
+      const collisions = [];
+      for (const root of ['apps', 'shared']) {
+        findCaseCollidingModules(path.resolve(root), collisions);
+      }
+      const offending = collisions.flat().map((p) => path.relative(process.cwd(), p));
+      assert(collisions.length === 0, `case-colliding module names: ${offending.join(', ')}`);
     },
   },
 ];

@@ -5172,7 +5172,7 @@ export default [
       // Completion history survives Clear career files. The empty state must
       // render a valid saved timestamp even when the clear patch removed every
       // career-identity field; missing/non-finite values must remain invisible.
-      const dateHelper = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/locationScrapeDates.js'), 'utf8');
+      const dateHelper = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/locationScrapeGroups.js'), 'utf8');
       const dateLines = fs.readFileSync(path.resolve('apps/job-search/src/nodes/jobsearch/LocationScrapeDates.jsx'), 'utf8');
       assert(dateHelper.includes('formatCompletionTimestamp(latestSourceCompletedAt(data, coverageSourceIds))')
         && emptyState.includes('<LocationScrapeDates groups={locationScrapeGroups} state="setup" part="scraped"')

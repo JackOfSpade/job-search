@@ -1,5 +1,6 @@
 import { TRANSIENT_PROCESSING_HUB_STATES } from './persistenceTransientState.js';
 import { createManualAiPreSearchRecovery } from './manualAiRecovery.js';
+import { quitResumePatch, wasRunningAtPause } from './resumeOnStart.js';
 
 // A Job Search card and a Coordinator both own a search run; they pause the same way.
 const isSearchRunOwner = node => node?.type === 'jobhub' || node?.type === 'jobcoordinator';
@@ -32,6 +33,12 @@ export function savedWorkflowQuitPausePatch(node, acknowledgement = {}, now = Da
     queuedModuleRun: null,
     ...(marker ? { manualAiResume: { ...marker, pausedByUser: true, autoResumeEligible: false, updatedAt: now } } : {}),
   };
+  if (isSearchRunOwner(node)) {
+    const interrupted = wasRunningAtPause(data.hubState)
+      || data.careerImportCompilation?.status === 'compiling'
+      || (!!existingMarker && existingMarker.pausedByUser !== true);
+    Object.assign(patch, quitResumePatch(node.id, interrupted));
+  }
   if (node.type === 'jobboard') {
     if (data.boardScanResume) patch.boardScanResume = { ...data.boardScanResume, pausedByUser: true, autoResumeEligible: false, updatedAt: now };
   } else if (acknowledgement.paused && data.analysisOperation) {

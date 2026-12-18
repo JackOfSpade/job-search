@@ -1,5 +1,5 @@
 import { waitForJobRendererCommit } from '../utils/jobRendererCommit';
-import { buildLocationScrapeGroups } from './jobsearch/locationScrapeDates';
+import { buildLocationScrapeGroups } from './jobsearch/locationScrapeGroups';
 import { useScanMemory } from './jobsearch/useScanMemory';
 import { LocationScrapeDates } from './jobsearch/LocationScrapeDates';
 import { settlePreFenceCanvasBatches } from '../../../../shared/src/utils/quitCommitSettle';
@@ -73,6 +73,7 @@ import { legacyCountryOnConversion, persistableExtraLocations, searchLocationsDi
 import { JobSearchLocationFields } from '../components/JobSearchLocationFields';
 import { CareerCanvasFileImportDialog } from '../../../../shared/src/components/CareerCanvasFileImportDialog';
 import { TRANSIENT_PROCESSING_HUB_STATES } from '../../../../shared/src/utils/persistenceTransientState';
+import { clearPauseRequested, markResumeOnStartPatch, notePauseRequested, quitResumePatch, shouldAutoResumeOnStart, wasRunningAtPause } from '../../../../shared/src/utils/resumeOnStart';
 import { getConnectedJobSearchIds, isJobSearchConnectedToBoard as hasJobBoardConnection } from '../../../../shared/src/utils/jobBoardSearchSelection';
 import { safeClone } from '../../../../shared/src/utils/navigationUtils';
 import {
@@ -4338,7 +4339,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // The in-card X is always a Stop. Only the separate Clear career data action
   // is allowed to erase a checkpoint, so future callers inherit the safe path
   // unless they explicitly opt into a lifecycle-only destructive operation.
-  const resetHandler = useCallback(async (e, { preserveRecovery = true, preserveAcceptedManualAi = false, lifecycleQuit = false, forceSavedRecovery = false, isQuitPauseCurrent = () => true } = {}) => {
+  const resetHandler = useCallback(async (e, { preserveRecovery = true, preserveAcceptedManualAi = false, lifecycleQuit = false, forceSavedRecovery = false, isQuitPauseCurrent = () => true, markResumeOnStart = false } = {}) => {
     e?.stopPropagation();
     if (lifecycleQuit && !forceSavedRecovery && !jobWorkflowNeedsQuitPause({ type: 'jobhub', data: getNode(id)?.data || data })
       && !processingRunsRef.current.active && !localQueueAdmissionRef.current
@@ -4355,6 +4356,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       ? reanalysisRestoreRef.current
       : null;
     if (standaloneCancellationRef.current) return;
+    const runningAtPause = processingRunsRef.current.active || !!localQueueAdmissionRef.current
+      || wasRunningAtPause((getNode(id)?.data || data).hubState);
 
     let cancellationToken = null;
     let cancellationReason = null;
@@ -4624,6 +4627,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
             }
             : live.manualAiResume;
           return {
+            // Only an acknowledged Pause & save or app quit resumes by itself after
+            // a restart; every other stop (a person's cancel) clears the marker.
+            ...(lifecycleQuit ? quitResumePatch(id, runningAtPause) : markResumeOnStart ? markResumeOnStartPatch(id) : { resumeOnStart: false }),
             hubState: hasPreviousResults ? 'done' : 'empty',
             queuedModuleRun: null,
             errorMessage: null,
@@ -4776,6 +4782,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         hubState: 'done',
         queuedModuleRun: null,
         manualAiResume: null,
+        resumeOnStart: false,
         errorMessage: null,
         ...reanalysisRestore.patch,
       });
@@ -4883,6 +4890,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       pendingJobPreferences: null, pendingJobPreferencePlan: null, pendingJobPreferencesInterpretation: null,
       pendingCareerData: null,
       pendingCareerSnapshotId: null,
+      resumeOnStart: false,
       scrapeWarnings: [],
       collectionScopeCaveats: [],
       // A snapshot describes one completed/in-flight run, not the persistent
@@ -4914,7 +4922,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     // Searches or application work.
     e?.stopPropagation();
     EventLogger.log(`[JobSearch][${id}] Pause & save requested from AI handoff (cause=user-stopped); awaiting durable manual recovery acknowledgement`);
-    return stopHandler(null, options);
+    if (options?.lifecycleQuit !== true) notePauseRequested(id);
+    return stopHandler(null, { markResumeOnStart: true, ...options });
   }, [id, stopHandler]);
 
   // The app-level AI handoff dock has no authority to cancel a Job
@@ -5012,6 +5021,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         });
         return;
       }
+      clearPauseRequested(id);
       stopHandler();
     };
     document.addEventListener('non-api-ai-node-cancelled', onManualAiNodeCancelled);
@@ -7150,8 +7160,34 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     manualAiStaleRecoveryActionRunIdRef.current = resume.runId;
     setManualAiStaleRecoveryActionRunId(resume.runId);
     setManualAiExplicitResumeRequest({ runId: resume.runId, requestedAt: Date.now() });
+    // A person's Continue consumes the restart marker, so it can never fire a second time.
+    if (liveData.resumeOnStart) updateGlobal(id, { resumeOnStart: false });
     EventLogger.log(`[JobSearch][${id}] User continued saved manual AI run ${resume.runId}`);
-  }, [canvasFilePath, getNode, id]);
+  }, [canvasFilePath, getNode, id, updateGlobal]);
+
+  // Work paused by Pause & save or an app quit in an EARLIER process continues once after
+  // restart, through the same handler as the Continue button. Only the saved steps this card
+  // can really continue qualify; the marker is consumed before the resume starts.
+  const autoResumeOnStartHandledRef = useRef(false);
+  const autoResumeOnStartWanted = shouldAutoResumeOnStart(id, data);
+  const startResume = data.manualAiResume;
+  const startResumeContinuable = startResume?.pausedByUser === true && !!startResume?.runId && (
+    isCareerCompilationTask(startResume.task)
+    || isSavedJobReanalysisManualAiResume(startResume)
+    || isSavedScrapeManualAiResume(startResume)
+    || isLegacyPausedSavedJobReanalysis(startResume, data)
+  );
+  useEffect(() => {
+    if (!autoResumeOnStartWanted || autoResumeOnStartHandledRef.current) return undefined;
+    if (!startResumeContinuable || !canvasFilePath || data.locked || data.queuedModuleRun
+      || processingRunsRef.current.active || !['empty', 'done', 'sources-ready'].includes(hubState)) return undefined;
+    autoResumeOnStartHandledRef.current = true;
+    const timer = setTimeout(() => {
+      updateGlobal(id, { resumeOnStart: false });
+      handleContinueManualAiRecovery();
+    }, 0);
+    return () => { clearTimeout(timer); autoResumeOnStartHandledRef.current = false; };
+  }, [autoResumeOnStartWanted, startResumeContinuable, canvasFilePath, data.locked, data.queuedModuleRun, hubState, id, updateGlobal, handleContinueManualAiRecovery]);
 
   // Discard is the card-level exit from a saved handoff: the marker hides
   // Clear career data, and searches start only from a Job Board. It retires
@@ -7162,6 +7198,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     const marker = getNode(id)?.data?.manualAiResume;
     const runId = marker?.runId;
     if (!runId || manualAiDiscardBusyRef.current) return;
+    updateGlobal(id, { resumeOnStart: false });
     manualAiDiscardBusyRef.current = true;
     setManualAiDiscardBusy(true);
     try {

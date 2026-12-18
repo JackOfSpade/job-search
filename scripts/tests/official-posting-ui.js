@@ -398,6 +398,7 @@ export default [
           },
           settleManualAiRetirement: () => { throw new Error('card request retired by Search'); },
           stopHandler: () => { effects.push('stop'); },
+          clearPauseRequested: () => {},
           rememberBoundedRunId: (ids, id) => ids.add(id), findJobSearchBoardRecoveryOwner: () => null,
           isCareerCompilationTask: () => false, createManualAiPreSearchRecovery: () => { throw new Error('invented a fresh search'); },
           REANALYZE_SAVED_JOBS_MANUAL_AI_RECOVERY_MODE: 'reanalyze-saved-jobs', EventLogger: { log() {}, error() {} },

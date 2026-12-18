@@ -38,6 +38,7 @@ import { solveRefusedForRun } from '../../../../shared/src/utils/solveIpcFailure
 import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
 import { careerChangeRefusal, careerReplacedNote, careerSourceNote } from '../../../../shared/src/utils/jobCoordinatorCareer';
 import { useCoordinatorCareer } from './jobcoordinator/useCoordinatorCareer';
+import { shouldAutoResumeOnStart } from '../../../../shared/src/utils/resumeOnStart';
 
 const STATE_LABELS = {
   queued: 'Waiting to run...',
@@ -224,6 +225,25 @@ function ActiveCoordinator({ id, data }) {
   const preSearchMarker = readPreSearchMarker(data.manualAiPreSearch, id);
   const preSearchVisible = preSearchMarkerHasPendingStep(preSearchMarker) && !resumeOffer && (hubState === 'empty' || hubState === 'done');
   const handleContinuePreSearch = useCallback(() => { void coordinatorRun.run(); }, [coordinatorRun]);
+  // Work paused by Pause & save or an app quit in an EARLIER process resumes once, through the
+  // same handlers as the buttons. The marker is consumed before anything starts.
+  const autoResumeHandledRef = useRef(false);
+  const autoResumeWanted = shouldAutoResumeOnStart(id, data);
+  const { resumeOfferChecked, recoveryPeekSucceeded } = coordinatorRun;
+  useEffect(() => {
+    if (!autoResumeWanted || autoResumeHandledRef.current) return undefined;
+    if (!resumeOfferChecked || data.locked || !canvasFilePath || isProcessing || coordinatorRun.guard?.active) return undefined;
+    const action = resumeVisible ? 'resume' : preSearchVisible ? 'pre-search' : null;
+    if (!action && !(recoveryPeekSucceeded && !resumeOffer && (hubState === 'empty' || hubState === 'done'))) return undefined;
+    autoResumeHandledRef.current = true;
+    const timer = setTimeout(() => {
+      updateGlobal(id, { resumeOnStart: false });
+      if (action === 'resume') handleResume();
+      else if (action === 'pre-search') handleContinuePreSearch();
+    }, 0);
+    return () => { clearTimeout(timer); autoResumeHandledRef.current = false; };
+  }, [autoResumeWanted, resumeOfferChecked, recoveryPeekSucceeded, data.locked, canvasFilePath, isProcessing, coordinatorRun.guard,
+    resumeVisible, preSearchVisible, resumeOffer, hubState, id, updateGlobal, handleResume, handleContinuePreSearch]);
   const handleDiscardPreSearch = useCallback(async () => {
     const marker = readPreSearchMarker(getNode(id)?.data?.manualAiPreSearch, id);
     if (!marker) { updateGlobal(id, { manualAiPreSearch: null }); return; }
