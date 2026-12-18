@@ -29,7 +29,8 @@ function sightingOf(row) {
  * order. The row is the newest copy, except that a copy still owing its text
  * never replaces text an earlier copy had. What the Resume needs from the
  * other copies travels beside the job: `queries` (every query text a copy was
- * saved under) and `sightings` (each distinct page, pairs and role mismatch).
+ * saved under), `sightings` (each distinct page, pairs and role mismatch) and
+ * `readAt` (the earliest save time of any copy).
  */
 export function createStagedRowCombiner() {
   const byKey = new Map();
@@ -43,9 +44,10 @@ export function createStagedRowCombiner() {
       // A row that cannot be identified is never merged into another.
       const key = identity ? `${row.sourceId}|${identity}` : Symbol('unkeyed');
       const held = byKey.get(key);
-      const entry = held || { row: null, queries: new Set(), sightings: new Map(), pairs: new Set(), text: null };
+      const entry = held || { row: null, queries: new Set(), sightings: new Map(), pairs: new Set(), text: null, readAt: null };
       if (!held) byKey.set(key, entry);
       entry.queries.add(row?.query);
+      if (Number.isFinite(row?.at) && (entry.readAt == null || row.at < entry.readAt)) entry.readAt = row.at;
       let merged = job;
       if (job) {
         const sighting = sightingOf(row);
@@ -62,8 +64,8 @@ export function createStagedRowCombiner() {
       entry.row = { ...row, job: merged };
     },
     rows() {
-      return [...byKey.values()].map(({ row, queries, sightings }) => ({
-        ...row, queries: [...queries], sightings: [...sightings.values()],
+      return [...byKey.values()].map(({ row, queries, sightings, readAt }) => ({
+        ...row, queries: [...queries], sightings: [...sightings.values()], ...(readAt == null ? {} : { readAt }),
       }));
     },
   };

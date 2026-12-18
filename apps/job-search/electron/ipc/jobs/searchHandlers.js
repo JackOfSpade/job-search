@@ -1251,6 +1251,7 @@ export function registerSearchHandlers(ctx) {
       snapshotEnabled: archiveServePlatforms.size > 0 || archiveEvidenceOn,
       snapshotPlatforms: archiveEvidenceOn ? null : archiveServePlatforms,
     });
+    archiveRun.noteSavedReads(recoveredStagedRows);
     if (!skipProviderCollection) void archiveRun.startSnapshot();
     // Coverage claims (off per platform until E1/E2 pass). A platform whose switch is on waits for the plan (bounded),
     // because its walk depends on it; with every switch off the plan is only evidence and runs beside the walk.
@@ -2211,7 +2212,8 @@ export function registerSearchHandlers(ctx) {
               }
               logger.info(`[Jobs][${nodeId}] in-run solve: indeed cleared${opened.inconclusive ? ' (inconclusive)' : ''}`);
               request.settle({ outcome: 'cleared' });
-              emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: indeedResult.jobs.length, completed: 0, total: queryTotal });
+              // Progress merging keeps the last warning unless an event clears it.
+              emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: indeedResult.jobs.length, completed: 0, total: queryTotal, warning: null });
               const rewalkPlan = indeedPlanFromResumeState(indeedResult.warning.resumeState);
               if (!rewalkPlan) break;
               const again = await walkIndeedPlan(rewalkPlan);
@@ -2377,7 +2379,7 @@ export function registerSearchHandlers(ctx) {
             logger.info(`[Jobs][${nodeId}] in-run solve: ${sid} cleared`);
             request.settle({ outcome: 'cleared' });
             terminalManualSourceIds.delete(sid);
-            emitProgress({ nodeId, sourceId: sid, status: 'pending', count: 0, completed: 0, total: sourceTaskIds[sid]?.length || 1, url: sourceFirstUrl[sid] || null });
+            emitProgress({ nodeId, sourceId: sid, status: 'pending', count: 0, completed: 0, total: sourceTaskIds[sid]?.length || 1, url: sourceFirstUrl[sid] || null, warning: null });
             const rewalkTasks = await rebuildUnfinishedManualTasks();
             // Earlier rows stay; a result that had stopped on the block no longer carries it.
             const kept = entries.map(entry => (entry.result?.warning?.severity === 'block'

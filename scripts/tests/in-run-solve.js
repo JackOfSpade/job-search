@@ -1,6 +1,7 @@
 import strictAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import { __resetInRunSolveForTests, createInRunSolveGate, listInRunSolveSources, requestInRunSolve } from '../../shared/electron/ipc/jobs/inRunSolve.js';
+import { mergeSourceProgress } from '../../shared/src/utils/sourceProgress.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const track = (promise) => {
@@ -214,6 +215,17 @@ export default [
       strictAssert.match(source, /const unit = inRunSolveGate\.enter\(\);[\s\S]*?finally \{\s*unit\.leave\(\);/, 'each browser branch leaves in finally');
       strictAssert.match(source, /const httpUnit = inRunSolveGate\.enter\(\);[\s\S]*?finally \{ httpUnit\.leave\(\); \}/, 'the HTTP branch leaves in finally');
       strictAssert.match(source, /enabled: !!canvasFilePath && process\.env\.INFINITE_CANVAS_SEQUENTIAL_BROWSER_SOURCES !== '1'/, 'unsaved canvases and sequential mode disable the gate');
+    },
+  },
+  {
+    name: 'in-run solve: the progress that restarts a cleared source drops the blocked warning from its card',
+    run: () => {
+      const source = fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8');
+      const restarts = [...source.matchAll(/request\.settle\(\{ outcome: 'cleared' \}\);[\s\S]*?emitProgress\((\{[^\n]*\})\);/g)].map(match => match[1]);
+      strictAssert.equal(restarts.length, 2, 'the Indeed and manual-source restarts');
+      for (const restart of restarts) strictAssert.match(restart, /warning: null/);
+      const blocked = { status: 'error', warning: { code: 'needs-login', severity: 'block' } };
+      strictAssert.equal(mergeSourceProgress(blocked, { status: 'searching', warning: null }).warning, null);
     },
   },
 ];

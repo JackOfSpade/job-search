@@ -711,6 +711,19 @@ export function createListingArchiveRun({
     }
   };
 
+  /**
+   * Rows a Resume or Finish took from the saved listings: each keeps the time it was first saved, so a run finished
+   * without reading the site again still archives it. A live read in this run overrides it.
+   */
+  const noteSavedReads = (rows) => {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const at = finiteMs(row?.readAt ?? row?.at);
+      const key = at && row.job ? archiveListingKey(row.job, row.sourceId) : null;
+      if (!key || readAtByKey.has(key) || readAtByKey.size >= ARCHIVE_MAX_READ_TIMES) continue;
+      readAtByKey.set(key, at);
+    }
+  };
+
   /** Cards a results page showed, before dedup (E1 and E2 evidence, and coverage proof). */
   const noteSighting = ({ sourceId, queryIndex, page, jobs, rankOffset = 0 }) => {
     if (typeof sourceId !== 'string' || !Number.isSafeInteger(queryIndex)) return;
@@ -1022,5 +1035,5 @@ export function createListingArchiveRun({
   /** This run's sightings, for the passive comparison against earlier claims. */
   const sightingsView = () => sightings.map(entry => ({ ...entry, searchKey: keyByPair.get(`${entry.sourceId}#${entry.queryIndex}`)?.key ?? null }));
 
-  return { startedAt, startSnapshot, settleSnapshot, noteRead, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive, serveHttpRows, noteHttpRead, setWalkPlan, walkHorizonFor, pairKey, sightingsView, hasPairKey: (sourceId, pairIndex) => keyByPair.has(`${sourceId}#${pairIndex}`) };
+  return { startedAt, startSnapshot, settleSnapshot, noteRead, noteSavedReads, noteSighting, writeSettled, finish, summary, lookup, close, keysByPlatform, prefillFromArchive, serveHttpRows, noteHttpRead, setWalkPlan, walkHorizonFor, pairKey, sightingsView, hasPairKey: (sourceId, pairIndex) => keyByPair.has(`${sourceId}#${pairIndex}`) };
 }

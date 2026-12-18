@@ -2,6 +2,7 @@
 // the shadow audit, and archive-on equals archive-off except for fewer detail opens.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createStagedRowCombiner } from '../../apps/job-search/electron/ipc/jobs/stagedRepeats.js';
 import {
   ARCHIVE_AUDIT_EVERY, ARCHIVE_DETAIL_REUSE_DEFAULTS, ARCHIVE_FRESH_OPEN_MS, ARCHIVE_READ_SHAPE, ARCHIVE_TEXT_TTL_MS,
   archiveDetailReusePlatforms, archiveListingKey, buildListingRecord, createListingArchiveRun, evaluateArchiveServe, archivedContentHash,
@@ -187,6 +188,25 @@ export default [
       const { byListingKey } = await load({ searchKeys: [tomb.searchKey] });
       assert.equal(byListingKey.get(detail.listingKey).kind, 'tombstone', 'the later tombstone is the latest row for its listing');
       assert.equal(evaluate(c, byListingKey.get(detail.listingKey)).reason, 'tombstone');
+    },
+  },
+  {
+    name: 'a run finished from saved listings archives them at the time they were first saved',
+    async run() {
+      const c = card(9);
+      const store = [];
+      const writer = makeRun([], { append: batch => { store.push(...batch); return batch.length; } }).run;
+      const settled = { ...liveRead(c), source: 'glassdoor', pairIndexes: [0] };
+      await writer.writeSettled({ rows: [settled] });
+      assert.equal(store.length, 0, 'no read time is known without the saved rows');
+      const combiner = createStagedRowCombiner();
+      for (const at of [T0 - 2 * DAY, T0 - DAY]) combiner.add({ sourceId: 'glassdoor', query: 'q', page: 1, job: liveRead(c), at });
+      writer.noteSavedReads(combiner.rows());
+      await writer.writeSettled({ rows: [settled] });
+      assert.equal(store.length, 1);
+      assert.equal(Date.parse(store[0].scrapedAt), T0 - 2 * DAY);
+      assert.match(fs.readFileSync(new URL('../../apps/job-search/electron/ipc/jobs/searchHandlers.js', import.meta.url), 'utf8'),
+        /archiveRun\.noteSavedReads\(recoveredStagedRows\);/);
     },
   },
   {
