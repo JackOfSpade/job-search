@@ -1317,6 +1317,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
   const [reuseCandidate, setReuseCandidate] = useState(null);
   const [reuseBusy, setReuseBusy] = useState(false);
   const [reuseRefusal, setReuseRefusal] = useState(null);
+  const [reuseRetry, setReuseRetry] = useState(0);
   const reuseLookupKeyRef = useRef(null);
   const reuseCancelledRef = useRef(false);
   const reuseResumeDisabled = documentButtonState('resume').disabled;
@@ -1354,7 +1355,7 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
     })).then((response) => {
       if (isMountedRef.current && reuseLookupKeyRef.current === key) setReuseCandidate(normalizeCandidate(response));
     }).catch(() => {});
-  }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, liveSalaryCareerKey, reuseCanvasPath, reuseRevision]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reuseResumeDisabled, runningDocument, hasApplicationRun, data.careerSnapshotId, data.hubId, liveSalaryCareerKey, reuseCanvasPath, reuseRevision, reuseRetry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The end of a reuse click: a direct copy, then the normal save.
   // generateApplication reaches it through a ref after its usual preparation.
@@ -1386,6 +1387,17 @@ export const JobCardNode = React.memo(function JobCardNode({ id, data }) {
       const reuseError = new Error(outcome.message);
       if (outcome.code) reuseError.code = outcome.code;
       throw reuseError;
+    }
+    if (outcome.kind === 'refused' && outcome.reason === 'no-eligible-donor') {
+      // The offered résumé really changed: stop offering it and look again.
+      if (isMountedRef.current) {
+        setReuseCandidate(null);
+        setReuseRefusal(null);
+        reuseLookupKeyRef.current = null;
+        setReuseRetry(count => count + 1);
+        addToast({ title: 'Résumé No Longer Available', description: 'That résumé can no longer be reused', type: 'error' });
+      }
+      return;
     }
     if (outcome.kind === 'refused') {
       // "Use it anyway" copies the résumé whose gaps are listed.

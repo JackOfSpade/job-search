@@ -64,3 +64,21 @@ test('REUSE code is registered and FULL includes it', () => {
   assert.equal(section.codeIncludesResumeReuse('FULL'), true);
   assert.equal(section.codeIncludesResumeReuse('ERR'), false);
 });
+
+test('a refused use-anyway click records whitelisted exclusion counts only', () => {
+  diag.recordReuseAction({
+    kind: 'use-anyway', outcome: 'refused', reason: 'no-eligible-donor', ms: 4,
+    excluded: { ineligibleStamp: 2, sameListing: 1, noPdf: 0, company: 'Acme', title: 'Engineer', bogus: 9 },
+  });
+  const [event] = diag.reuseDiagnosticsSnapshot().events;
+  assert.deepEqual(event.excluded, { ineligibleStamp: 2, sameListing: 1 });
+  assert.deepEqual(Object.keys(event).sort(), ['at', 'excluded', 'kind', 'ms', 'outcome', 'reason', 'type']);
+  assert.equal(/Acme|Engineer|bogus/i.test(JSON.stringify(event)), false);
+  const md = section.buildResumeReuseMarkdown(diag.reuseDiagnosticsSnapshot());
+  assert.match(md, /action kind=use-anyway outcome=refused reason=no-eligible-donor excluded=ineligibleStamp=2,sameListing=1 ms=4/);
+});
+
+test('an action without exclusion counts has no excluded field', () => {
+  diag.recordReuseAction({ kind: 'use-anyway', outcome: 'reused', ms: 1 });
+  assert.equal(diag.reuseDiagnosticsSnapshot().events[0].excluded, undefined);
+});

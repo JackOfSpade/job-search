@@ -37,6 +37,26 @@ export async function resolveCanvasProject(canvasFilePath) {
   return { canonicalCanvasFilePath, canvasRoot: await fs.promises.realpath(path.dirname(canonicalCanvasFilePath)) };
 }
 
+// READ-ONLY resolver for saved bundles. A workspace file that was renamed or
+// removed leaves receipts recording its old path; when the file is missing
+// (ENOENT) but its parent is a real directory, the old path is still a valid
+// owner identity inside that folder. Every other failure (non-regular file,
+// symlink, missing folder) keeps resolveCanvasProject's behaviour. Never use
+// this for queueing, importing, saving or discarding.
+export async function resolveCanvasProjectForRead(canvasFilePath) {
+  try {
+    return await resolveCanvasProject(canvasFilePath);
+  } catch (error) {
+    if (error?.code !== 'ENOENT' || typeof canvasFilePath !== 'string' || !path.isAbsolute(canvasFilePath)) throw error;
+    const requested = path.resolve(rawCanvasRecoveryPath(canvasFilePath) || canvasFilePath);
+    const parent = path.dirname(requested);
+    const parentStat = await fs.promises.lstat(parent).catch(() => null);
+    if (!parentStat || !parentStat.isDirectory() || parentStat.isSymbolicLink()) throw error;
+    const canvasRoot = await fs.promises.realpath(parent);
+    return { canonicalCanvasFilePath: path.join(canvasRoot, path.basename(requested)), canvasRoot, missing: true };
+  }
+}
+
 // The private job folder is removed as soon as a completed application is
 // saved. Keep this compact, app-authored receipt beside it so the same manual
 // coding-agent session can observe the terminal import and its final measurements.
@@ -162,7 +182,7 @@ export async function readVerifiedSavedApplicationBundles(canvas) {
   const ownerCache = new Map();
   const resolveSiblingOwner = (canvasFilePath) => {
     if (!ownerCache.has(canvasFilePath)) {
-      ownerCache.set(canvasFilePath, resolveCanvasProject(canvasFilePath)
+      ownerCache.set(canvasFilePath, resolveCanvasProjectForRead(canvasFilePath)
         .then(owner => (owner.canvasRoot === canvas.canvasRoot ? owner.canonicalCanvasFilePath : null), () => null));
     }
     return ownerCache.get(canvasFilePath);

@@ -26,7 +26,10 @@ function eventLine(event) {
     return `${base} listing=${event.listing || 'n/a'} outcome=${event.outcome} donors=${event.donorCount} excluded=${ex} ms=${event.ms}${pick}`;
   }
   if (event.type === 'action') {
-    return `${base} kind=${event.kind} outcome=${event.outcome} reason=${event.reason} ms=${event.ms}`;
+    const ex = event.excluded && typeof event.excluded === 'object'
+      ? ` excluded=${Object.entries(event.excluded).map(([k, n]) => `${k}=${num(n)}`).join(',') || 'none'}`
+      : '';
+    return `${base} kind=${event.kind} outcome=${event.outcome} reason=${event.reason}${ex} ms=${event.ms}`;
   }
   return base;
 }

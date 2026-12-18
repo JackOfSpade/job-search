@@ -81,7 +81,6 @@ export function isReuseCancelled(failure) {
 const REFUSAL_TEXT = {
   'nothing-in-common': 'This posting has nothing in common with your career data',
   'unusable-check': 'The résumé check failed',
-  'no-eligible-donor': 'That résumé can no longer be reused',
 };
 
 // The refusal panel: the missing items (or why there are none) and its actions.
@@ -92,8 +91,7 @@ export function refusalView(refusal) {
     missingText: missing.length ? `Missing: ${missing.join(', ')}` : (REFUSAL_TEXT[refusal.reason] || 'The résumé check failed'),
     items: missing,
     actions: [
-      // There is nothing to copy once the saved résumé is gone.
-      ...(refusal.reason === 'no-eligible-donor' ? [] : [{ id: 'use-anyway', label: 'Use it anyway' }]),
+      { id: 'use-anyway', label: 'Use it anyway' },
       { id: 'generate-fresh', label: 'Generate fresh' },
     ],
   };

@@ -86,7 +86,7 @@ export function recordReuseLookup({ listingKey, outcome, donorCount, excluded, m
   });
 }
 
-export function recordReuseAction({ kind, outcome, reason, ms } = {}) {
+export function recordReuseAction({ kind, outcome, reason, ms, excluded } = {}) {
   const k = ACTION_KINDS.includes(kind) ? kind : 'ai-check';
   const o = ACTION_OUTCOMES.includes(outcome) ? outcome : 'error';
   const code = reasonCode(reason);
@@ -95,7 +95,15 @@ export function recordReuseAction({ kind, outcome, reason, ms } = {}) {
   bucket[o] += 1;
   const key = `${o}:${code}`;
   if (bucket.reasons.has(key) || bucket.reasons.size < MAX_REASONS) bucket.reasons.set(key, (bucket.reasons.get(key) || 0) + 1);
-  pushEvent({ type: 'action', kind: k, outcome: o, reason: code, ms: duration(ms) });
+  let ex = null;
+  if (excluded && typeof excluded === 'object') {
+    ex = {};
+    for (const name of EXCLUDED_KEYS) {
+      const n = count(excluded[name]);
+      if (n) ex[name] = n;
+    }
+  }
+  pushEvent({ type: 'action', kind: k, outcome: o, reason: code, ms: duration(ms), ...(ex ? { excluded: ex } : {}) });
 }
 
 export function reuseDiagnosticsSnapshot() {

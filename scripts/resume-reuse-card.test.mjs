@@ -100,10 +100,11 @@ test('reused note and saved pointer', () => {
   assert.equal(app.canvasFilePath, '/c.canvas');
 });
 
-test('refusal without a list says why, and offers no copy when the resume is gone', () => {
+test('refusal without a list says why', () => {
   assert.equal(refusalView({ missing: [], reason: 'nothing-in-common' }).missingText, 'This posting has nothing in common with your career data');
   assert.equal(refusalView({ missing: [], reason: 'unusable-check' }).missingText, 'The résumé check failed');
-  assert.deepEqual(refusalView({ missing: [], reason: 'no-eligible-donor' }).actions.map(a => a.id), ['generate-fresh']);
+  // 'no-eligible-donor' never reaches the panel: the card drops the offer and looks again.
+  assert.equal(refusalView({ missing: [], reason: 'no-eligible-donor' }).missingText, 'The résumé check failed');
 });
 
 test('isReuseCancelled recognises cancellations only', () => {

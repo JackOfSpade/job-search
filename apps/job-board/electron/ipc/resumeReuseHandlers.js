@@ -214,22 +214,28 @@ export function createResumeReuseHandlers(deps) {
   async function reuseSavedResume(event, args = {}) {
     const startedAt = Date.now();
     const action = { kind: 'use-anyway', outcome: 'error', reason: 'error' };
+    const excluded = {};
     try {
-      const result = await runReuseSavedResume(event, args);
+      const result = await runReuseSavedResume(event, args, excluded);
       action.outcome = result.reused ? 'reused' : 'refused';
       action.reason = result.reused ? 'copied' : result.reason;
+      if (!result.reused) action.excluded = excluded;
       return result;
     } finally {
       recordReuseAction({ ...action, ms: Date.now() - startedAt });
     }
   }
 
-  async function runReuseSavedResume(event, args = {}) {
+  async function runReuseSavedResume(event, args = {}, excluded = {}) {
     const { canvasFilePath, careerSnapshotId, donorJobId = null } = args;
     const canvas = await deps.resolveCanvasProject(canvasFilePath);
     const frozen = deps.validateReuseJobAuthority({ job: args.job, resolutionId: args.resolutionId });
     if (!donorJobId) return { reused: false, donor: null, missing: [], reason: 'donor-required' };
-    const donors = await eligibleDonors(canvas, frozen.job, careerSnapshotId, { donorJobId, noteTimes: deps.resumeNoteTimes });
+    // Eligibility is judged on the renderer's job (args.job), the same input the
+    // free lookup used to offer this donor. frozen.job overlays the official
+    // posting's location/title/description, which can change variantAttrs and
+    // refuse an offered résumé. It is refused only if the library really changed.
+    const donors = await eligibleDonors(canvas, args.job, careerSnapshotId, { donorJobId, excluded, noteTimes: deps.resumeNoteTimes });
     if (!donors.length) return { reused: false, donor: null, missing: [], reason: 'no-eligible-donor' };
     return copyDonor({ event, canvas, frozen, donor: donors[0], careerSnapshotId });
   }

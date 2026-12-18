@@ -101,7 +101,7 @@ export function __setApplicationV2PagePngForTests(impl) {
   applicationV2PagePngImpl = typeof impl === 'function' ? impl : applicationV2PagePng;
 }
 import { MAX_REQUIREMENTS_REEPOCHS, requirementsAdjudicationBindings, requirementsAuditCapReached, requirementsBindingErrors, requirementsAuditCapTerminal, requirementsSingletonBinding } from './applicationRequirementsAuditPolicy.js';
-import { JOB_ID_RE, MAX_RESULT_BYTES, MAX_SAVED_APPLICATION_HTML_BYTES, contentHash, localAiHandoffReceiptsRoot, readLocalAiTerminalReceipt, readOwnedFile, readSavedApplicationDocuments, readVerifiedSavedApplicationBundles, resolveCanvasProject, resolveTrustedSavedApplicationOutputDirectory } from '../../../../shared/electron/ipc/savedApplicationReceipts.js';
+import { JOB_ID_RE, MAX_RESULT_BYTES, MAX_SAVED_APPLICATION_HTML_BYTES, contentHash, localAiHandoffReceiptsRoot, readLocalAiTerminalReceipt, readOwnedFile, readSavedApplicationDocuments, readVerifiedSavedApplicationBundles, resolveCanvasProject, resolveCanvasProjectForRead, resolveTrustedSavedApplicationOutputDirectory } from '../../../../shared/electron/ipc/savedApplicationReceipts.js';
 import { provideReportSource } from '../../../../shared/electron/ipc/reportSources.js';
 import { mirrorRequirementsCarry } from '../../../../shared/electron/bigquery/bigQueryStoreHooks.js';
 export { loadAppliedListingKeys } from '../../../../shared/electron/ipc/savedApplicationReceipts.js';
@@ -10808,8 +10808,8 @@ async function assertRealJobDirectory(jobId, canvasFilePath) {
 // durable, app-authored record the status poll already uses to report
 // 'saved' after the job folder is gone, and revalidates it against the
 // canvas root before ever handing it to shell.openPath.
-async function assertRealSavedApplicationOutputDirectory(jobId, canvasFilePath) {
-  const canvas = await resolveCanvasProject(canvasFilePath);
+async function assertRealSavedApplicationOutputDirectory(jobId, canvasFilePath, { readOnly = false } = {}) {
+  const canvas = await (readOnly ? resolveCanvasProjectForRead : resolveCanvasProject)(canvasFilePath);
   const receipt = await readLocalAiTerminalReceipt(canvas.canvasRoot, canvas.canonicalCanvasFilePath, jobId);
   const dir = await resolveTrustedSavedApplicationOutputDirectory(canvas, receipt);
   return { dir, ...canvas };
@@ -16926,7 +16926,8 @@ async function localApplicationStatusUnlocked(jobId, canvasFilePath) {
   // IPC error. Return a terminal state that stops polling while still making
   // the recovery action clear to the user. Validate the identifier first so a
   // malformed direct IPC call is not mislabeled as a cleaned-up job.
-  const requestedCanvas = await resolveCanvasProject(canvasFilePath);
+  // Read-only probe: a renamed/removed workspace file must still answer.
+  const requestedCanvas = await resolveCanvasProjectForRead(canvasFilePath);
   const { root: requestedRoot, dir: requestedDir } = jobDirectory(jobId, requestedCanvas.canvasRoot);
   // If this canvas has no Local AI root at all, it is not the owner of the
   // requested job. Preserve the ownership rejection instead of confusing a
@@ -16939,6 +16940,7 @@ async function localApplicationStatusUnlocked(jobId, canvasFilePath) {
     });
   let trustedJob;
   try {
+    if (requestedCanvas.missing) throw Object.assign(new Error('The workspace file is missing.'), { code: 'ENOENT' });
     trustedJob = await assertRealJobDirectory(jobId, canvasFilePath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
@@ -16992,6 +16994,22 @@ async function localApplicationStatusUnlocked(jobId, canvasFilePath) {
             ? `The Local AI application bundle was saved successfully. ${String(receipt.message)}`
             : 'The Local AI application bundle was saved successfully.',
           receipt,
+        };
+      }
+    }
+    if (requestedCanvas.missing) {
+      const jobDirExists = await fs.promises.lstat(requestedDir)
+        .then(stat => stat.isDirectory() && !stat.isSymbolicLink(), () => false);
+      // With no jobs folder at all there is nothing left to wait for either.
+      if (jobDirExists || !jobRootExists) {
+        return {
+          id: jobId,
+          status: 'failed',
+          folder: null,
+          canvasFilePath: typeof canvasFilePath === 'string' ? canvasFilePath : null,
+          createdAt: null,
+          resultSha256: null,
+          message: 'The workspace file this application was started from was renamed or removed. Open the current workspace file and generate the application again.',
         };
       }
     }
@@ -18350,7 +18368,7 @@ export function registerLocalAiApplicationHandlers() {
   // from durable evidence, never from a path the renderer supplies.
   handleSafe('open-local-application-output', async (_event, { jobId, canvasFilePath } = {}) => {
     if (isBackgroundE2E()) return { opened: false, error: null, skipped: true };
-    const { dir } = await assertRealSavedApplicationOutputDirectory(jobId, canvasFilePath);
+    const { dir } = await assertRealSavedApplicationOutputDirectory(jobId, canvasFilePath, { readOnly: true });
     const error = await shell.openPath(dir);
     return { opened: !error, error: error || null };
   });

@@ -17,7 +17,7 @@ import { buildJobTreeNodes } from '../../shared/src/nodes/jobsearch/buildJobTree
 import { planJobCardDeletionCleanup } from '../../shared/src/utils/jobCardDeletionCleanup.js';
 import { deepRemoveNodes, filterEdgesForRemovedNodes, removeNodesFromActiveLevel, removeNodesFromStack } from '../../shared/src/utils/navigationUtils.js';
 import { findSavedApplicationLinks, loadAppliedListingKeys, savedApplicationLinkDiagnosticsMarkdown } from '../../apps/job-board/electron/ipc/localAiApplication.js';
-import { readVerifiedSavedApplicationBundles, resolveCanvasProject } from '../../shared/electron/ipc/savedApplicationReceipts.js';
+import { readLocalAiTerminalReceipt, readVerifiedSavedApplicationBundles, resolveCanvasProject, resolveCanvasProjectForRead, resolveTrustedSavedApplicationOutputDirectory } from '../../shared/electron/ipc/savedApplicationReceipts.js';
 import {
   appliedCheckTime, applicationListingKeys, applicationRoleKey, earliestAppliedCheckAt, foldAppliedCheckInto, filterAppliedListings, selectSavedApplicationBundle,
 } from '../../shared/src/utils/applicationBundleIdentity.js';
@@ -183,16 +183,62 @@ export default [
       } finally { await fs.rm(elsewhere, { recursive: true, force: true }); }
     });
   } },
-  { name: 'a receipt naming a missing sibling canvas is skipped without counting as unavailable', async run() {
+  { name: 'a receipt naming a missing sibling canvas is included and a relative recorded path is skipped', async run() {
     await withReceiptFixture(async ({ root, canvasFilePath }) => {
       const receiptPath = path.join(root, '.local-ai', 'handoff-receipts', '123e4567-e89b-42d3-a456-426614174888.json');
       const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
       await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: path.join(root, 'gone.json') }));
       const result = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(canvasFilePath));
-      assert.deepEqual([result.bundles.length, result.unavailable, result.otherCanvas], [0, 0, 0]);
+      assert.deepEqual([result.bundles.length, result.unavailable, result.otherCanvas], [1, 0, 1]);
+      assert.equal(result.bundles[0].localApplication.canvasFilePath, path.join(root, 'gone.json'));
       await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: 'relative/canvas.json' }));
       const relative = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(canvasFilePath));
       assert.deepEqual([relative.bundles.length, relative.unavailable, relative.otherCanvas], [0, 0, 0]);
+    });
+  } },
+  { name: 'a receipt recorded against a removed sibling workspace file is included with that owner path', async run() {
+    await withReceiptFixture(async ({ root, canvasFilePath, out }) => {
+      const asking = path.join(root, 'job-board.json');
+      await fs.writeFile(asking, '{}');
+      await fs.rm(canvasFilePath);
+      const result = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(asking));
+      assert.deepEqual([result.bundles.length, result.unavailable, result.otherCanvas], [1, 0, 1]);
+      assert.equal(result.bundles[0].localApplication.canvasFilePath, canvasFilePath);
+      assert.equal(result.bundles[0].localApplication.savedDir, out);
+      const key = applicationListingKeys({ url: 'https://example.test/jobs/acme-1' })[0];
+      assert.ok((await loadAppliedListingKeys(asking)).has(key));
+      // Reveal reads the same owner and output directory through the read-only resolver.
+      const canvas = await resolveCanvasProjectForRead(canvasFilePath);
+      assert.equal(canvas.missing, true);
+      assert.equal(canvas.canvasRoot, root);
+      assert.equal(canvas.canonicalCanvasFilePath, canvasFilePath);
+      const receipt = await readLocalAiTerminalReceipt(canvas.canvasRoot, canvas.canonicalCanvasFilePath, '123e4567-e89b-42d3-a456-426614174888');
+      assert.equal(await resolveTrustedSavedApplicationOutputDirectory(canvas, receipt), out);
+      // The write-path resolver is unchanged.
+      await assert.rejects(resolveCanvasProject(canvasFilePath), { code: 'ENOENT' });
+    });
+  } },
+  { name: 'removed-file recorded paths in another folder, in a missing folder, or through a symlink stay excluded', async run() {
+    await withReceiptFixture(async ({ root }) => {
+      const elsewhere = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ic-else-')));
+      try {
+        const receiptPath = path.join(root, '.local-ai', 'handoff-receipts', '123e4567-e89b-42d3-a456-426614174888.json');
+        const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
+        const asking = path.join(root, 'job-board.json');
+        await fs.writeFile(asking, '{}');
+        await fs.writeFile(path.join(elsewhere, 'real.json'), '{}');
+        await fs.symlink(path.join(elsewhere, 'real.json'), path.join(root, 'link.json'));
+        await fs.symlink(path.join(root, 'nowhere.json'), path.join(root, 'dangling.json'));
+        for (const recorded of [path.join(elsewhere, 'gone.json'), path.join(root, 'nofolder', 'gone.json'),
+          path.join(root, 'link.json'), path.join(root, 'dangling.json')]) {
+          await fs.writeFile(receiptPath, JSON.stringify({ ...receipt, canvasFilePath: recorded }));
+          const result = await readVerifiedSavedApplicationBundles(await resolveCanvasProject(asking));
+          assert.deepEqual([result.bundles.length, result.otherCanvas], [0, 0], recorded);
+        }
+        await assert.rejects(resolveCanvasProjectForRead(path.join(root, 'link.json')), /regular saved file/);
+        await assert.rejects(resolveCanvasProjectForRead(path.join(root, 'nofolder', 'gone.json')), { code: 'ENOENT' });
+        await assert.rejects(resolveCanvasProjectForRead(root), /regular saved file/);
+      } finally { await fs.rm(elsewhere, { recursive: true, force: true }); }
     });
   } },
   { name: 'sibling canvases share applied keys, role matches and the APPLINK count', async run() {

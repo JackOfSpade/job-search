@@ -350,7 +350,9 @@ export function registerBoardHandlers(ctx) {
       logger.info(`[Jobs][${nodeId}] Board compensation completed: ${enrichedJobs.length} job(s) in ${Date.now() - startedAt}ms`);
       return { success: true, jobs: enrichedJobs };
     } catch (error) {
-      telemetry.compensation = { ...telemetry.compensation, ts: Date.now(), error: true, errorCode: error?.code || null };
+      telemetry.compensation = signal?.aborted
+        ? { ...telemetry.compensation, ts: Date.now(), stopped: true, stopCause: error?.cancelCause || signal.reason?.cancelCause || null }
+        : { ...telemetry.compensation, ts: Date.now(), error: true, errorCode: error?.code || null };
       logger.warn(`[Jobs][${nodeId}] Board compensation ${signal?.aborted ? 'cancelled' : 'failed'} after ${Date.now() - startedAt}ms`);
       throw error;
     } finally {
@@ -496,7 +498,9 @@ export function registerBoardHandlers(ctx) {
     logger.info(`[Jobs][${nodeId}] Board research: ${counts.eligible}/${counts.total} at or above ${counts.minFitScore}, ${dropped.size} removed`);
     return { success: true, jobs: rows, dropped: [...dropped].map(([index, reason]) => ({ index, reason })), counts };
     } catch (error) {
-      telemetry.boardResearch = { ts: Date.now(), ...counts, error: true, errorCode: error?.code || null };
+      telemetry.boardResearch = signal?.aborted
+        ? { ts: Date.now(), ...counts, stopped: true, stopCause: error?.cancelCause || signal.reason?.cancelCause || null }
+        : { ts: Date.now(), ...counts, error: true, errorCode: error?.code || null };
       throw error;
     }
   }, { captureListingLiveness: true });

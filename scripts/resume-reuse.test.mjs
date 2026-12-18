@@ -319,3 +319,67 @@ test('résumé edit notes are timed per folder; cover notes do not count', async
     assert.equal(none, 0);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a donor offered for the renderer job is copied even when the frozen official-posting job differs', async () => {
+  const { createResumeReuseHandlers } = await import('../apps/job-board/electron/ipc/resumeReuseHandlers.js');
+  const diag = await import('../shared/electron/ipc/resumeReuseDiagnostics.js');
+  diag.resetReuseDiagnosticsForTests();
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'resume-reuse-frozen-')));
+  try {
+    const canvasFile = path.join(tmp, 'board.canvas.json');
+    fs.writeFileSync(canvasFile, '{}');
+    const canvas = await resolveCanvasProject(canvasFile);
+    const donorId = '11111111-2222-4333-8444-555555555555';
+    const out = path.join(canvas.canvasRoot, 'Applied Jobs', 'Acme', 'Remote', 'Engineer');
+    fs.mkdirSync(out, { recursive: true });
+    const html = '<html><body><div data-ic-document-panel="resume"><main class="page"><p>Built REST APIs in Python</p></main></div></body></html>';
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0, 1, 2]);
+    const listing = '**Listing URL:** <https://example.com/jobs/1>\n\n---\nbody';
+    const resultRaw = reuseResultRaw({ jobId: donorId, donorJobId: 'donor', applicationHtml: html });
+    const audit = buildReuseAuditArtifact({
+      jobId: donorId, job: { company: 'Acme', title: 'Engineer', location: 'Remote' }, donor: { donorJobId: 'donor', company: 'Old', title: 'Dev' },
+      applicationHtml: html, resumePdf: pdf, jobListingMarkdown: listing, scrapedListingMarkdown: null, resultRaw,
+    });
+    fs.writeFileSync(path.join(out, 'Application.html'), html);
+    fs.writeFileSync(path.join(out, 'Jane Doe Resume.pdf'), pdf);
+    fs.writeFileSync(path.join(out, 'Original Job Listing.md'), listing);
+    fs.writeFileSync(path.join(out, 'Generation Audit.json'), audit);
+    const receiptsRoot = localAiHandoffReceiptsRoot(canvas.canvasRoot);
+    fs.mkdirSync(receiptsRoot, { recursive: true });
+    fs.writeFileSync(path.join(receiptsRoot, `${donorId}.json`), JSON.stringify({
+      version: 2, jobId: donorId, canvasFilePath: canvas.canonicalCanvasFilePath, status: 'imported', listingKeys: ['https://example.com/jobs/1'],
+      resultSha256: contentHash(resultRaw), importedAt: new Date().toISOString(), outputDir: out, documentScope: 'resume',
+      reuseStamp: { ...base, variantAttrs: 'data-print="dual-pdf"' }, reusedFrom: { jobId: 'donor', company: 'Old', title: 'Dev' },
+    }));
+    const rendererJob = { company: 'Beta', title: 'Engineer', location: 'Remote' };
+    // The official posting moves the job to Canada, which alone would make it an A4 page.
+    const frozenJob = { ...rendererJob, location: 'Toronto, Canada' };
+    const stageIn = ({ outDir }) => Object.fromEntries(
+      ['resumeHtmlPath', 'resumePdfPath', 'jobListingPath', 'scrapedListingPath', 'generationAuditPath'].map(name => [name, path.join(outDir, name)]),
+    );
+    const handlers = createResumeReuseHandlers({
+      resolveCanvasProject: async () => canvas,
+      validateReuseJobAuthority: () => ({ job: frozenJob, scrapedListingMarkdown: '# scraped listing' }),
+      loadReuseCareerText: async () => 'Python',
+      formatOriginalJobListingMarkdown: () => 'listing',
+      stageLocalApplicationWorkspaceArtifacts: async stageArgs => stageIn(stageArgs),
+      writeLocalAiTerminalReceipt: async () => {},
+      resumeNoteTimes: async dirs => dirs.map(() => 0),
+    });
+    const args = { canvasFilePath: canvasFile, job: rendererJob, careerSnapshotId: SNAP, resolutionId: 'r' };
+    const found = await handlers.findReusableResume({}, args);
+    assert.equal(found.candidate?.donorJobId, donorId);
+    const reused = await handlers.reuseSavedResume({ sender: { id: 1 } }, { ...args, donorJobId: donorId });
+    assert.equal(reused.reused, true);
+    assert.equal(reused.donor.donorJobId, donorId);
+    // A donor that is really gone is still refused, and its exclusion counts are recorded.
+    const gone = await handlers.reuseSavedResume({ sender: { id: 1 } }, { ...args, donorJobId: 'missing-donor' });
+    assert.equal(gone.reused, false);
+    assert.equal(gone.reason, 'no-eligible-donor');
+    const refusedEvent = diag.reuseDiagnosticsSnapshot().events.filter(e => e.type === 'action').pop();
+    assert.equal(refusedEvent.outcome, 'refused');
+    assert.deepEqual(refusedEvent.excluded, {});
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
