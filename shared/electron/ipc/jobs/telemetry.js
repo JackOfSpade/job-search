@@ -282,7 +282,9 @@ export function boardTelemetryCounts(value, keys) {
 export function boardTelemetryStage(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   return { ...boardTelemetryCounts(value, keys), error: Boolean(value.error),
-    errorCode: value.errorCode ? (BOARD_ERROR_CODES.has(value.errorCode) ? value.errorCode : 'OTHER') : null };
+    errorCode: value.errorCode ? (BOARD_ERROR_CODES.has(value.errorCode) ? value.errorCode : 'OTHER') : null,
+    stopped: value.stopped === true,
+    stopCause: /^[a-z][a-z0-9-]{0,39}$/u.test(value.stopCause || '') ? value.stopCause : null };
 }
 
 /**

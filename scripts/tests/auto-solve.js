@@ -138,6 +138,9 @@ export function Probe(props) { const value = useCoordinatorAutoSolve(props); pro
         await run({ hub, events, scrapeWarningsRef, latest: () => latest, removeWarning, updates: () => updateCalls });
       } finally {
         closed = true;
+        // A lane still on a wait outlives the unmount and its ref'd timer keeps node
+        // alive (up to 15 minutes): stop the driver first, even when the test failed.
+        await act(async () => latest?.stop());
         await act(async () => root.unmount());
         document.removeEventListener('job-source-solve-request', onSolve);
         document.removeEventListener('job-source-skip-request', onSkip);

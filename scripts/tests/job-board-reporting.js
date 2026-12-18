@@ -31,6 +31,33 @@ function pipeline(boardIds = new Set([boardId])) {
 
 export default [
   {
+    name: 'Board report: stopped research and compensation say not a failure; a real failure still prints error OTHER',
+    run() {
+      __resetJobsTelemetryForTests();
+      try {
+        recordBoard();
+        const stamp = (channel, key, extra) => run(boardId, channel, () => {
+          getJobsTelemetry()[key] = { ts: Date.now(), minFitScore: 70, total: 5, eligible: 5, scoredInput: 5, ...extra };
+        });
+        stamp('settle-board-research', 'boardResearch', { stopped: true, stopCause: 'user-paused-board' });
+        stamp('research-job-compensation', 'compensation', { stopped: true, stopCause: 'user-paused-board' });
+        const stopped = pipeline();
+        const gate = stopped.split('\n').find(line => line.includes('Research gate'));
+        const comp = stopped.split('\n').find(line => line.includes('- Compensation'));
+        assert.ok(gate.endsWith('· stopped before it finished (user-paused-board); not a failure'));
+        assert.ok(comp.endsWith('· stopped before it finished (user-paused-board); not a failure.'));
+        assert.doesNotMatch(gate, /error/);
+        assert.doesNotMatch(comp, /error/);
+        stamp('settle-board-research', 'boardResearch', { stopped: true, stopCause: 'Bad Cause!' });
+        assert.match(pipeline().split('\n').find(line => line.includes('Research gate')), /stopped before it finished \(cancelled\); not a failure$/);
+        stamp('settle-board-research', 'boardResearch', { error: true, errorCode: 'SOMETHING_ELSE' });
+        const failed = pipeline().split('\n').find(line => line.includes('Research gate'));
+        assert.ok(failed.endsWith('· error OTHER'));
+        assert.doesNotMatch(failed, /stopped/);
+      } finally { __resetJobsTelemetryForTests(); }
+    },
+  },
+  {
     name: 'Board report research gate: an older record without removals by rule prints nothing extra',
     run() {
       __resetJobsTelemetryForTests();
