@@ -212,6 +212,7 @@ function sortJobByLanguage(job, kept, dropped) {
 
 // How long one stretch of measuring may hold the process before it lets other work run.
 const LANGUAGE_SLICE_MS = 12;
+/* global setImmediate -- absent in the renderer, hence the typeof check */
 const nextTurn = () => new Promise(resolve => (typeof setImmediate === 'function' ? setImmediate(resolve) : setTimeout(resolve, 0)));
 
 /**

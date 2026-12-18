@@ -12,7 +12,7 @@ const RECOMBINE_BLOCKED = {
   stageRerun: { label: 'Rerunning a stage…', title: 'A Board stage is rerunning. Re-combine is available when it ends.' },
 };
 
-export function recombineBlockedState({ blockedReason = null, combining = false, officialPostingRefreshing = false, stageRerunning = false } = {}) {
+function recombineBlockedState({ blockedReason = null, combining = false, officialPostingRefreshing = false, stageRerunning = false } = {}) {
   const reason = blockedReason
     || (combining ? 'combining' : officialPostingRefreshing ? 'officialPostings' : stageRerunning ? 'stageRerun' : null);
   return reason ? (RECOMBINE_BLOCKED[reason] || RECOMBINE_BLOCKED.combining) : null;

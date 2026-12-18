@@ -149,7 +149,7 @@ function parseJsonAfter(prompt, marker) {
   }
   return null;
 }
-function unescapeMd(s) { return String(s || '').replace(/\\([\\`*_{}\[\]()#+\-.!|<>~$])/g, '$1'); }
+function unescapeMd(s) { return String(s || '').replace(/\\([\\`*_{}[\]()#+\-.!|<>~$])/g, '$1'); }
 function parsePromptJob(prompt) {
   const sec = sectionBetween(prompt, 'FROZEN POSTING:\n', ['\n\nTRUSTED IDENTITY']) || '';
   const title = /^# (.*)$/m.exec(sec)?.[1];
@@ -166,9 +166,9 @@ function parseAnswer(answer) {
   if (answer && typeof answer === 'object') return answer;
   let t = String(answer || '').trim();
   const f = /```(?:json)?\s*([\s\S]*?)```/.exec(t); if (f) t = f[1].trim();
-  try { return JSON.parse(t); } catch {}
+  try { return JSON.parse(t); } catch { /* try the outermost braces next */ }
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch {} }
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* unparseable: null below */ } }
   return null;
 }
 const collapse = s => String(s || '').replace(/\s+/gu, ' ').trim();
@@ -178,7 +178,7 @@ function readJsonl(file) {
   return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 }
 const calls = [];
-function collect(source, base, liveJobsDir) {
+function collect(source, base) {
   const dir = path.join(base, 'claude-runs');
   for (const f of fs.readdirSync(dir)) {
     if (!f.endsWith('.jsonl')) continue;
@@ -210,7 +210,7 @@ for (const c of calls) {
   // job + input
   let job = null, input = null;
   if (c.source === 'live' && !argv.includes('--job-from-prompt')) {
-    try { input = JSON.parse(fs.readFileSync(path.join(c.base, 'jobs', c.jobId, 'input.json'), 'utf8')); job = input.job; stats.jobFromInput++; } catch {}
+    try { input = JSON.parse(fs.readFileSync(path.join(c.base, 'jobs', c.jobId, 'input.json'), 'utf8')); job = input.job; stats.jobFromInput++; } catch { /* falls back to the prompt's posting below */ }
   }
   if (!job) { job = parsePromptJob(c.prompt); stats.jobFromPrompt++; }
   // authority snapshot

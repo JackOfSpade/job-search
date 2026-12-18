@@ -38,7 +38,6 @@ import {
   duplicateLocationMessage,
 } from '../../apps/job-search/src/nodes/jobsearch/searchLocationEdits.js';
 
-import { nextJobSearchWindow } from '../../shared/src/utils/jobSearchRunPrep.js';
 import fs from 'node:fs';
 import path from 'node:path';
 

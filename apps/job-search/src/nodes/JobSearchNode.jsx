@@ -30,7 +30,7 @@ import { EventLogger } from '../../../../shared/src/utils/EventLogger';
 import { useToast } from '../../../../shared/src/components/ToastProvider';
 import { buildJobHubCareerClearPatch, getHubDropLockReason, getHubDropRejectLabel, hubHasAcceptedInitialDrop } from '../../../../shared/src/utils/hubDropEligibility';
 import { careerFilesCleanupNeedsWarning, isJobAnalysisSnapshotAfterClear, nextJobAnalysisClearWatermark, normalizeJobAnalysisClearRunId, normalizeJobAnalysisClearWatermark } from '../../../../shared/src/utils/jobAnalysisRecovery';
-import { formatCompletionTimestamp, normalizeCompletionTimestamp } from '../../../../shared/src/utils/completionTimestamp';
+import { normalizeCompletionTimestamp } from '../../../../shared/src/utils/completionTimestamp';
 import { jobSearchDateDiagnosticPatch, jobSearchDateRetentionReason } from '../../../../shared/src/utils/jobSearchDateDiagnostics';
 import { filesToDropPayloads, summarizeFileExtensions } from '../../../../shared/src/utils/fileDropUtils';
 import { AUTOMATIC_DESCRIPTION_SOLVE_CODES, AUTOMATIC_DESCRIPTION_SOLVE_WAIT_MS, isDescriptionRecoveryWarningCode, isJobSourceWarningGating, reconcileTerminalJobSourceWarningProjection } from '../../../../shared/src/utils/jobSourceWarningPolicy';
@@ -111,26 +111,15 @@ import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
   latestSourceCompletedAt,
-  
-  resolveJobSearchSourceWindows,
-  
-  sourcesBehindLatest,
-  formatCatchUpText,
-  partitionSourcesByRescrapeAge,
-  coverageSourceIdsForLocation,
-  
   applySourceSolveToPendingCoverage,
   applySourceSkipToPendingCoverage,
-  
-  
-  
   sourcesWithoutDateProgress, coolingCareerSnapshotIds, sourceCoverageCareerStampPatch, careerCooldownComparisonPatch } from '../../../../shared/src/utils/jobSearchSourceCoverage';
 import { getMemberCoordinatorId } from '../../../../shared/src/utils/jobCoordinatorTopology';
 import { assignCoordinatorRibbonColors, matchTabColor } from '../../../../shared/src/utils/matchTabs';
 import { MatchTab, MatchTabColumn } from '../../../../shared/src/components/MatchTabs';
 import { isOrphanSoloManifest, orphanSoloManifestMessage } from '../../../../shared/src/utils/jobOrphanSoloManifest';
 import { coordinatorLabel } from './jobcoordinator/memberSnapshot';
-import { createManualAiRunId, deriveSearchTitles, ensureSearchPreferences, hasResolvedRoleLock, searchPreferencesAuthor, initialJobSearchLookbackDays, nextJobSearchWindow, normalizeResumeProfileFingerprint, roleLockMatchesPreferences, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
+import { createManualAiRunId, deriveSearchTitles, ensureSearchPreferences, hasResolvedRoleLock, searchPreferencesAuthor, initialJobSearchLookbackDays, normalizeResumeProfileFingerprint, roleLockMatchesPreferences, terminalFinalizationError, terminalResultDisposition } from '../../../../shared/src/utils/jobSearchRunPrep';
 import {
   canvasCareerImportCandidates,
   careerCanvasImportAdmissionSucceeded,
@@ -1348,19 +1337,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   // instead of trusting the render that enqueued the request.
   const platformsVerifyingRef = useRef(platformsVerifying);
   platformsVerifyingRef.current = platformsVerifying;
-  // Per-platform bookmarks let one platform lag the hub's newest completion
-  // (it was blocked, or switched off for a run). Name those platforms and the
-  // oldest of their resume dates: that is the day the next run re-scrapes them
-  // from, and everything else simply continues from its own newer bookmark.
-  // Platforms that cannot serve this search's country never run, so their
-  // frozen bookmarks must not set the scan start or be named as catching up.
-  // Start from the platforms the next run would really use: an unchecked
-  // platform, or one switched off by the current breadth settings, is equally
-  // out of the run and must not be named or set a date either.
-  const coverageSourceIds = coverageSourceIdsForLocation(
-    activeEnabledSourceIds,
-    locationToLegacyText(getSearchLocation(data)),
-  );
   // One entry per location (first location first), each computed from that
   // location's own bookmarks by buildPassMemberData's view of the card.
   const locationScrapeGroups = buildLocationScrapeGroups({

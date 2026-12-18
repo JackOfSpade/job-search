@@ -96,7 +96,9 @@ process.on('exit', () => { for (const dir of cleanups) fs.rmSync(dir, { recursiv
 /** Bundle the tab components with React's static renderer, for rendering in Node. */
 async function loadRenderer(tmp) {
   // Bundled beside the repo's node_modules, which React is loaded from (not bundled).
-  const dir = fs.mkdtempSync(path.join(path.resolve('node_modules/.cache'), 'match-tabs-test-'));
+  const cacheRoot = path.resolve('node_modules/.cache');
+  fs.mkdirSync(cacheRoot, { recursive: true }); // absent after a fresh install
+  const dir = fs.mkdtempSync(path.join(cacheRoot, 'match-tabs-test-'));
   cleanups.add(dir);
   void tmp;
   const entry = path.join(dir, 'entry.jsx');

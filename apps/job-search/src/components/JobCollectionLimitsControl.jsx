@@ -1,10 +1,9 @@
-import React, { useId } from 'react';
+import React from 'react';
 import { JOB_COLLECTION_LIMITS_MAX, normalizeJobCollectionLimits } from '../../../../shared/src/utils/jobCollectionLimits';
 
 /** Compact, node-safe controls for the breadth of the next job search. */
 export function JobCollectionLimitsControl({ collectionLimits, setCollectionLimits, disabled = false }) {
   const limits = normalizeJobCollectionLimits(collectionLimits);
-  const idPrefix = useId();
   const change = (key, value) => setCollectionLimits?.({ ...limits, [key]: value });
 
   return (

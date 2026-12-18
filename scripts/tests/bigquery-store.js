@@ -992,6 +992,7 @@ export default [{
     const line = bigQueryRowLine(row);
     assert.equal(typeof line, 'string');
     assert.doesNotThrow(() => JSON.parse(line));
+    // eslint-disable-next-line no-control-regex -- asserts no raw control character survives
     assert.equal(/[\u0000-\u001f\u2028\u2029]/.test(line), false);
     assert.equal(line.isWellFormed(), true);
     assert.equal(/\\u0000|\\ud[89a-f][0-9a-f]{2}|\p{Noncharacter_Code_Point}/iu.test(line), false);

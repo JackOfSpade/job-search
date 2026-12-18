@@ -131,6 +131,8 @@ async function pacedLinkedIn(signal, now = Date.now) {
 // (sharedBrowserIdleRelease.js); before that, a Board recheck left a headless Chrome holding the shared profile all session.
 const loadStealth = () => import('../../../../shared/electron/ipc/stealthBrowser.js');
 async function borrowSharedBrowser(stealth, fn) {
+  // Not a React hook: a Node helper whose name happens to start with "use".
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   return useSharedBrowser(stealth || await loadStealth(), fn, { label: 'listing rechecks' });
 }
 

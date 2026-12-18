@@ -56,6 +56,8 @@ export function createStagedRowCombiner() {
         if (!owesText(job, row.sourceId)) {
           entry.text = Object.fromEntries(TEXT_FIELDS.filter(field => job[field] !== undefined).map(field => [field, job[field]]));
         } else if (entry.text) {
+          // Destructured only to leave these fields out of `rest`.
+          // eslint-disable-next-line no-unused-vars
           const { _diceId, descriptionDeferredReason, descriptionDeferredBy, ...rest } = job;
           merged = { ...rest, ...entry.text };
         }

@@ -20,7 +20,8 @@ const fakeStealth = ({ connected = false, blocker = null } = {}) => {
     closeStealthBrowser: async () => { state.closed += 1; state.connected = false; } };
 };
 const noLock = fn => fn();
-const use = (stealth, fn = async open => open()) => useSharedBrowser(stealth, fn, { withLock: noLock, label: 'test' });
+// eslint-disable-next-line react-hooks/rules-of-hooks -- useSharedBrowser is not a React hook
+const visit = (stealth, fn = async open => open()) => useSharedBrowser(stealth, fn, { withLock: noLock, label: 'test' });
 const job = { title: 'Synthetic Platform Builder', company: 'Northwind Labs', location: 'Lakeview, Ontario', source: 'ziprecruiter' };
 
 export default [
@@ -29,18 +30,18 @@ export default [
     async run() {
       _resetSharedBrowserIdleReleaseForTests();
       const started = fakeStealth();
-      await use(started);
+      await visit(started);
       assert.equal(_sharedBrowserIdleStateForTests().timerSet, true, 'the idle timer is set when the use ends');
       assert.equal(await releaseSharedBrowserIfIdle(), true);
       assert.equal(started.state.closed, 1);
       assert.equal(await releaseSharedBrowserIfIdle(), false, 'nothing is left to close');
       const alreadyUp = fakeStealth({ connected: true });
-      await use(alreadyUp);
+      await visit(alreadyUp);
       assert.equal(_sharedBrowserIdleStateForTests().started, null);
       assert.equal(await releaseSharedBrowserIfIdle(), false);
       assert.equal(alreadyUp.state.closed, 0);
       const replaced = fakeStealth();
-      await use(replaced);
+      await visit(replaced);
       replaced.state.generation += 1;
       assert.equal(await releaseSharedBrowserIfIdle(), false);
       assert.equal(replaced.state.closed, 0);
@@ -52,7 +53,7 @@ export default [
     async run() {
       _resetSharedBrowserIdleReleaseForTests();
       const blocked = fakeStealth({ blocker: 'A browser operation is still running.' });
-      await use(blocked);
+      await visit(blocked);
       assert.equal(await releaseSharedBrowserIfIdle(), false);
       assert.equal(blocked.state.closed, 0);
       assert.deepEqual(_sharedBrowserIdleStateForTests().started, { generation: 1, label: 'test' }, 'the release is still owed');
@@ -74,8 +75,8 @@ export default [
       _resetSharedBrowserIdleReleaseForTests();
       const stealth = fakeStealth();
       let finishSecond;
-      const second = use(stealth, async open => { await open(); await new Promise(resolve => { finishSecond = resolve; }); });
-      await use(stealth);
+      const second = visit(stealth, async open => { await open(); await new Promise(resolve => { finishSecond = resolve; }); });
+      await visit(stealth);
       assert.equal(await releaseSharedBrowserIfIdle(), false);
       finishSecond();
       await second;

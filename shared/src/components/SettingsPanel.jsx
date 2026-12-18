@@ -103,7 +103,7 @@ function ShortcutRow({ id, binding, onSave, isCapturing, onStartCapture, onCance
  * verification → connected (re-login) → logged out.
  * One home so the sections render login state identically and can't drift.
  */
-function LoginStatusPill({ pending, connected, sessionNoun, onClick }) {
+function LoginStatusPill({ pending, connected, onClick }) {
   if (pending) {
     return (
       <span
@@ -239,7 +239,6 @@ function JobPlatformLoginsSection() {
             <LoginStatusPill
               pending={!!pendingByPlatform[platform.id]}
               connected={authByPlatform[platform.id]}
-              sessionNoun="job board"
               onClick={() => handleLogin(platform.id)}
             />
           </div>

@@ -148,12 +148,14 @@ export function bigQueryRowLine(row) {
 }
 
 function isStrictRowLine(line) {
+  // eslint-disable-next-line no-control-regex -- rejects raw control characters in a row line
   if (typeof line !== 'string' || !line || !line.isWellFormed() || /[\u0000-\u001f\u2028\u2029]/.test(line)) return false;
   try { const parsed = JSON.parse(line); return Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed); } catch { return false; }
 }
 
 function cleanBigQueryText(text) {
   const wellFormed = text.isWellFormed() ? text : text.toWellFormed();
+  // eslint-disable-next-line no-control-regex -- NUL is replaced on purpose
   return wellFormed.replace(/[\u0000\p{Noncharacter_Code_Point}]/gu, '\uFFFD');
 }
 
