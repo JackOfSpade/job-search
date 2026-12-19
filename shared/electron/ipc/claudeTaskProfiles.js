@@ -58,12 +58,15 @@ export const CLAUDE_TASK_PROFILES = Object.freeze({
   // snapshot, so the strongest setting short of xhigh; test with Sonnet medium and Haiku high as the cheaper arms
   // (docs/ai-model-selection.md).
   'job-search-preferences-draft': profile('opus', 'high'),
-  'job-taxonomy-classify-batch': profile('haiku', 'medium'),
+  // 2026-12-19: Sonnet low (was Haiku medium). On 103 real placements x 2 runs with a blind Opus judge, Haiku medium
+  // misfiled 20 and 15, Sonnet low 3 and 3, level with Sonnet medium at the same cost (docs/ai-model-selection.md).
+  'job-taxonomy-classify-batch': profile('sonnet', 'low'),
   // 2026-11-09: Sonnet low agreed with Sonnet high within run-to-run noise (decision 98.0% vs 96.8%,
   // 6 batches x 2 runs) at about 15% less cost; Haiku fell 12-14 points short (docs/ai-model-selection.md).
   'job-preference-evaluation': profile('sonnet', 'low'),
-  // 2026-11-12: Caught all planted softer-wording, overlooked-evidence and duplicate rows with no false alarms, the same as Sonnet high, and agreed 18/18 on real prompts, at about a tenth of the cost (docs/ai-model-selection.md).
-  'job-gap-review': profile('haiku', 'high'),
+  // 2026-12-19: Haiku medium (was Haiku high). On 40 real prompts x 2 runs it passed the app's checks 70 of 80 times against 66
+  // and judged about as well on the 20 disputed rows, at slightly less cost (docs/ai-model-selection.md).
+  'job-gap-review': profile('haiku', 'medium'),
   // 2026-11-10: Sonnet low matched every production outcome (40 of 40 across 2 runs of a real 20-item batch)
   // at about 30% less cost; Haiku medium and high reversed most outcomes (4 of 40) (docs/ai-model-selection.md).
   'job-preference-research-batch-assessment': profile('sonnet', 'low'),

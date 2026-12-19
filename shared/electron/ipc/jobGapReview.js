@@ -45,6 +45,7 @@ export const JOB_GAP_REVIEW_BATCH_SIZE = 6;
 const PRIORITY_RANK = Object.freeze({ critical: 3, important: 2, preferred: 1 });
 const REVIEW_PRIORITY_TO_ROW = Object.freeze({ required: 'critical', important: 'important', preferred: 'preferred' });
 const ROW_PRIORITY_TO_REVIEW = Object.freeze({ critical: 'required', important: 'important', preferred: 'preferred' });
+const EXPLANATION_MAX_CHARS = 200;
 
 function normalizeGroundingText(value) {
   return text(value).normalize('NFC').replace(/\s+/gu, ' ').toLocaleLowerCase();
@@ -225,7 +226,7 @@ export function validateGapReviewSubmission(value, batch) {
         status: verdict === 'evidence' ? text(entry.status) : 'unchanged',
         jobEvidence: verdict === 'priority' ? text(entry.jobEvidence) : '',
         candidateEvidence: verdict === 'evidence' ? text(entry.candidateEvidence) : '',
-        duplicateOf: verdict === 'duplicate' ? text(entry.duplicateOf) : '', explanation: text(entry.explanation) });
+        duplicateOf: verdict === 'duplicate' ? text(entry.duplicateOf) : '', explanation: [...text(entry.explanation)].slice(0, EXPLANATION_MAX_CHARS).join('') });
     }
     for (const row of listed) if (!seen.has(row.id)) fail('gap.row-missing', index, row.id, 'this listed row id is missing from the review');
     reviews.push({ index, rows: listed.map(row => seen.get(row.id)) });

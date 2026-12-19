@@ -76,7 +76,7 @@ export default [
       assert.deepEqual([...CLAUDE_TASK_IDS].sort(), expected);
       assert.deepEqual(CLAUDE_TASK_PROFILES['job-role-snippet-screen-batch'], profile('haiku', 'low'), 'the snippet screen keeps the measured Haiku low profile (confirmed 2026-11-21)');
       assert.deepEqual(CLAUDE_TASK_PROFILES['job-listing-liveness'], profile('haiku', 'medium'), 'liveness keeps the measured Haiku medium profile');
-      assert.deepEqual(CLAUDE_TASK_PROFILES['job-gap-review'], profile('haiku', 'high'), 'the gap review keeps the measured Haiku high profile');
+      assert.deepEqual(CLAUDE_TASK_PROFILES['job-gap-review'], profile('haiku', 'medium'), 'the gap review keeps the measured Haiku medium profile');
       assert.deepEqual(CLAUDE_TASK_PROFILES['job-compensation-assessment-batch'], profile('sonnet', 'low'), 'compensation assessment keeps the measured Sonnet low profile');
       // One exception to Parallel-only web search: the official posting match runs on Claude's own web tools.
       assert.deepEqual(BUILT_IN_WEB_TASKS, ['job-official-posting-match']);

@@ -1330,7 +1330,9 @@ export const JOB_GAP_REVIEW_SCHEMA = {
                 jobEvidence: { type: 'string', maxLength: 220, description: 'For verdict priority: the shortest verbatim posting span showing the softer wording. Otherwise empty.' },
                 candidateEvidence: { type: 'string', maxLength: 220, description: 'For verdict evidence: the shortest verbatim span of the supplied career evidence. Otherwise empty.' },
                 duplicateOf: { type: 'string', maxLength: 80, description: 'For verdict duplicate: the id of the other listed row describing the same posting requirement. Otherwise empty.' },
-                explanation: { type: 'string', maxLength: 200, description: 'Evidence-qualified reason for the verdict.' },
+                // No maxLength: nothing reads this text for a decision, so the validator
+                // trims it instead of rejecting the whole review.
+                explanation: { type: 'string', description: 'Evidence-qualified reason for the verdict, in one short sentence.' },
               },
             },
           },

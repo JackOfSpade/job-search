@@ -849,7 +849,7 @@ export default [
     },
   },
   {
-    name: 'claude runner: Opus plans (xhigh), writes (low), judges and fact-checks (high); Sonnet converts (medium), adjudicates (low) and fits (high); Haiku verifies (medium)',
+    name: 'claude runner: Opus plans (xhigh), writes (low), judges and fact-checks (high); Sonnet converts (medium), audits and adjudicates (low) and fits (high); Haiku verifies (medium)',
     run() {
       assert.deepEqual(JSON.parse(JSON.stringify(CLAUDE_STAGE_PROFILES)), {
         'editorial-plan': { model: 'opus', effort: 'xhigh' },
@@ -857,6 +857,7 @@ export default [
         pick: { model: 'opus', effort: 'high' },
         convert: { model: 'sonnet', effort: 'medium' },
         'requirements-adjudication': { model: 'sonnet', effort: 'low' },
+        'requirements-audit': { model: 'sonnet', effort: 'low' },
         'verify-correction': { model: 'haiku', effort: 'medium' },
         'fit-correction': { model: 'sonnet', effort: 'high' },
         'fact-check': { model: 'opus', effort: 'high' },
@@ -864,7 +865,7 @@ export default [
         'fact-recheck': { model: 'opus', effort: 'high' },
       });
       // A stage the table does not name runs on the Sonnet high default.
-      assert.deepEqual(claudeStageProfile('requirements-audit'), { model: 'sonnet', effort: 'high' });
+      assert.deepEqual(claudeStageProfile('requirements'), { model: 'sonnet', effort: 'high' });
       assert.deepEqual(claudeCliArgs(claudeStageProfile('write')).slice(0, 5), ['-p', '--model', 'opus', '--effort', 'low']);
       // A cover-letter-only writer runs on Opus medium; a résumé-only or two-document writer and every other stage do not change.
       assert.deepEqual(claudeStageProfile('write', { documentScope: 'cover' }), { model: 'opus', effort: 'low' });

@@ -9352,3 +9352,350 @@ checks 20, reuse offered 17, total $1.58, mean $0.079
 | 167 | yes | 0 | $0.125 |
 
 checks 20, reuse offered 8, total $2.10, mean $0.105
+
+<!-- ai-test-run:2026-12-19T05-15-54-608Z-claude-effort-ladderrun-003480 -->
+### 2026-12-19 05:15 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · haiku:low, haiku:medium, sonnet:low, sonnet:medium
+
+- Status: **finished** (updated 2026-12-19 05:20:37 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/cover.jsonl --configs haiku:low,haiku:medium,sonnet:low,sonnet:medium --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/runs --concurrency 4`
+- Records: 62 from ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/cover.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch haiku:low | 124 | 124 | 0 | $0.056 |  |
+| job-taxonomy-classify-batch haiku:medium | 124 | 124 | 0 | $0.065 |  |
+| job-taxonomy-classify-batch sonnet:low | 124 | 124 | 0 | $0.825 |  |
+| job-taxonomy-classify-batch sonnet:medium | 124 | 124 | 0 | $0.825 |  |
+
+Recorded cost so far: $1.770.
+<!-- /ai-test-run:2026-12-19T05-15-54-608Z-claude-effort-ladderrun-003480 -->
+
+<!-- ai-test-run:2026-12-19T05-20-51-567Z-claude-effort-ladderrun-7a8181 -->
+### 2026-12-19 05:20 UTC · claude-effort-ladder run · taxonomy-judge · opus:high
+
+- Status: **finished** (updated 2026-12-19 05:21:28 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/judge.jsonl --configs opus:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/judge --concurrency 4`
+- Records: 9 from ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/judge.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| taxonomy-judge opus:high | 18 | 18 | 0 | $0.630 |  |
+
+Recorded cost so far: $0.630.
+<!-- /ai-test-run:2026-12-19T05-20-51-567Z-claude-effort-ladderrun-7a8181 -->
+
+<!-- ai-test-run:2026-12-19T05-21-44-690Z-claude-effort-ladderrun-bb20af -->
+### 2026-12-19 05:21 UTC · claude-effort-ladder run · job-taxonomy-classify-batch · sonnet:low
+
+- Status: **finished** (updated 2026-12-19 05:22:03 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/confirm`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/rest.jsonl --configs sonnet:low --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/confirm --concurrency 6`
+- Records: 43 from ~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19/inputs/rest.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-taxonomy-classify-batch sonnet:low | 43 | 43 | 0 | $0.288 |  |
+
+Recorded cost so far: $0.288.
+<!-- /ai-test-run:2026-12-19T05-21-44-690Z-claude-effort-ladderrun-bb20af -->
+
+<!-- ai-test-run:2026-12-19T05-22-14-312Z-blind-judge-score-55170d -->
+### 2026-12-19 05:22 UTC · blind-judge-score · job-taxonomy-classify-batch · placements judged by opus:high x2, 103 jobs
+
+- Status: **finished** (updated 2026-12-19 05:22:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/taxonomy-classify-2026-12-19`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| haiku:low | 124 | 124 | 0 | $0.056 | wrong by both judges 27 and 26 of 103 (reps 1, 2) |
+| haiku:medium | 124 | 124 | 0 | $0.065 | wrong 20 and 15 of 103 |
+| sonnet:low | 124 | 124 | 0 | $0.825 | wrong 3 and 3 of 103 |
+| sonnet:medium | 124 | 124 | 0 | $0.825 | wrong 3 and 4 of 103 |
+
+Recorded cost so far: $1.771.
+- Note: Judge picked identical acceptable sets on 90 of 103 jobs between its two runs. Haiku medium worse than Sonnet low on 19 jobs, better on 1 (sign test p<0.001). Stored production Haiku medium: 19 wrong of 71. Scripts: scripts/ in the out dir.
+<!-- /ai-test-run:2026-12-19T05-22-14-312Z-blind-judge-score-55170d -->
+
+<!-- ai-test-run:2026-12-19T05-29-49-629Z-claude-effort-ladderrun-8b2584 -->
+### 2026-12-19 05:29 UTC · claude-effort-ladder run · job-gap-review · haiku:high, haiku:medium, sonnet:low
+
+- Status: **finished** (updated 2026-12-19 05:37:38 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/inputs/records.jsonl --configs haiku:high,haiku:medium,sonnet:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/runs --concurrency 4`
+- Records: 40 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-gap-review haiku:high | 80 | 66 | 0 | $0.476 |  |
+| job-gap-review haiku:medium | 80 | 70 | 0 | $0.443 |  |
+| job-gap-review sonnet:low | 80 | 76 | 0 | $4.548 |  |
+
+Recorded cost so far: $5.467.
+<!-- /ai-test-run:2026-12-19T05-29-49-629Z-claude-effort-ladderrun-8b2584 -->
+
+<!-- ai-test-run:2026-12-19T05-30-36-794Z-claude-effort-ladderrun-c136a0 -->
+### 2026-12-19 05:30 UTC · claude-effort-ladder run · requirements-audit · haiku:medium, haiku:high, sonnet:low, sonnet:high
+
+- Status: **finished** (updated 2026-12-19 05:41:43 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/records.jsonl --configs haiku:medium,haiku:high,sonnet:low,sonnet:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/runs --concurrency 3`
+- Records: 20 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| requirements-audit haiku:high | 40 | 40 | 0 | $0.158 |  |
+| requirements-audit haiku:medium | 40 | 40 | 0 | $0.147 |  |
+| requirements-audit sonnet:high | 40 | 40 | 0 | $1.749 |  |
+| requirements-audit sonnet:low | 40 | 40 | 0 | $1.642 |  |
+
+Recorded cost so far: $3.697.
+<!-- /ai-test-run:2026-12-19T05-30-36-794Z-claude-effort-ladderrun-c136a0 -->
+
+<!-- ai-test-run:2026-12-19T05-30-51-757Z-claude-effort-ladderrun-ce8ccd -->
+### 2026-12-19 05:30 UTC · claude-effort-ladder run · job-search-location · haiku:low, haiku:medium, sonnet:low
+
+- Status: **finished** (updated 2026-12-19 05:32:14 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/inputs/records.jsonl --configs haiku:low,haiku:medium,sonnet:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/runs --concurrency 4`
+- Records: 17 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-search-location haiku:low | 34 | 34 | 0 | $0.016 |  |
+| job-search-location haiku:medium | 34 | 34 | 0 | $0.017 |  |
+| job-search-location sonnet:low | 34 | 34 | 0 | $0.203 |  |
+
+Recorded cost so far: $0.236.
+<!-- /ai-test-run:2026-12-19T05-30-51-757Z-claude-effort-ladderrun-ce8ccd -->
+
+<!-- ai-test-run:2026-12-19T05-32-40-714Z-claude-effort-ladderrun-564f02 -->
+### 2026-12-19 05:32 UTC · claude-effort-ladder run · job-search-preferences-draft · opus:high, sonnet:medium, haiku:high
+
+- Status: **finished** (updated 2026-12-19 05:33:24 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/records.jsonl --configs opus:high,sonnet:medium,haiku:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/runs --concurrency 6`
+- Records: 4 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-search-preferences-draft haiku:high | 8 | 0 | 0 | $0.031 |  |
+| job-search-preferences-draft opus:high | 8 | 0 | 0 | $0.677 |  |
+| job-search-preferences-draft sonnet:medium | 8 | 0 | 0 | $0.318 |  |
+
+Recorded cost so far: $1.027.
+<!-- /ai-test-run:2026-12-19T05-32-40-714Z-claude-effort-ladderrun-564f02 -->
+
+<!-- ai-test-run:2026-12-19T05-33-38-888Z-claude-effort-ladderrun-a5e212 -->
+### 2026-12-19 05:33 UTC · claude-effort-ladder run · job-search-location · haiku:low, haiku:medium, sonnet:low
+
+- Status: **finished** (updated 2026-12-19 05:35:08 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/runs2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/inputs/records-full.jsonl --configs haiku:low,haiku:medium,sonnet:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/runs2 --concurrency 4`
+- Records: 17 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/loc/inputs/records-full.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-search-location haiku:low | 34 | 34 | 0 | $0.018 |  |
+| job-search-location haiku:medium | 34 | 34 | 0 | $0.019 |  |
+| job-search-location sonnet:low | 34 | 34 | 0 | $0.223 |  |
+
+Recorded cost so far: $0.260.
+<!-- /ai-test-run:2026-12-19T05-33-38-888Z-claude-effort-ladderrun-a5e212 -->
+
+<!-- ai-test-run:2026-12-19T05-33-38-895Z-claude-effort-ladderrun-acccee -->
+### 2026-12-19 05:33 UTC · claude-effort-ladder run · job-search-preferences-draft · opus:high, sonnet:medium, haiku:high
+
+- Status: **finished** (updated 2026-12-19 05:34:13 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/runs2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/records-full.jsonl --configs opus:high,sonnet:medium,haiku:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/runs2 --concurrency 6`
+- Records: 4 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/records-full.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-search-preferences-draft haiku:high | 8 | 8 | 0 | $0.024 |  |
+| job-search-preferences-draft opus:high | 8 | 8 | 0 | $0.685 |  |
+| job-search-preferences-draft sonnet:medium | 8 | 8 | 0 | $0.303 |  |
+
+Recorded cost so far: $1.012.
+<!-- /ai-test-run:2026-12-19T05-33-38-895Z-claude-effort-ladderrun-acccee -->
+
+<!-- ai-test-run:2026-12-19T05-35-22-611Z-claude-effort-ladderrun-d7beaf -->
+### 2026-12-19 05:35 UTC · claude-effort-ladder run · draft-judge · opus:high
+
+- Status: **finished** (updated 2026-12-19 05:35:43 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/judge.jsonl --configs opus:high --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/judge --concurrency 8`
+- Records: 8 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/draft/inputs/judge.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| draft-judge opus:high | 8 | 8 | 0 | $0.864 |  |
+
+Recorded cost so far: $0.864.
+<!-- /ai-test-run:2026-12-19T05-35-22-611Z-claude-effort-ladderrun-d7beaf -->
+
+<!-- ai-test-run:2026-12-19T05-38-08-529Z-claude-effort-ladderrun-3844c1 -->
+### 2026-12-19 05:38 UTC · claude-effort-ladder run · gap-judge · opus:high
+
+- Status: **finished** (updated 2026-12-19 05:38:36 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/inputs/judge.jsonl --configs opus:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/judge --concurrency 8`
+- Records: 14 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/gap/inputs/judge.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| gap-judge opus:high | 28 | 28 | 0 | $3.002 |  |
+
+Recorded cost so far: $3.002.
+<!-- /ai-test-run:2026-12-19T05-38-08-529Z-claude-effort-ladderrun-3844c1 -->
+
+<!-- ai-test-run:2026-12-19T05-38-58-949Z-claude-effort-ladderrun-4edca9 -->
+### 2026-12-19 05:38 UTC · claude-effort-ladder run · job-compensation-assessment-batch · haiku:medium, sonnet:low, sonnet:medium
+
+- Status: **finished** (updated 2026-12-19 06:18:58 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/comp/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/comp/inputs/records.jsonl --configs haiku:medium,sonnet:low,sonnet:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/comp/runs --concurrency 4`
+- Records: 24 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/comp/inputs/records.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-compensation-assessment-batch haiku:medium | 24 | 22 | 0 | $1.765 |  |
+| job-compensation-assessment-batch sonnet:low | 24 | 24 | 0 | $6.161 |  |
+| job-compensation-assessment-batch sonnet:medium | 24 | 24 | 0 | $6.762 |  |
+
+Recorded cost so far: $14.69.
+<!-- /ai-test-run:2026-12-19T05-38-58-949Z-claude-effort-ladderrun-4edca9 -->
+
+<!-- ai-test-run:2026-12-19T05-42-06-788Z-claude-effort-ladderrun-ad07c7 -->
+### 2026-12-19 05:42 UTC · claude-effort-ladder run · audit-judge · opus:high
+
+- Status: **finished** (updated 2026-12-19 05:42:18 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/judge`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/judge-full.jsonl --configs opus:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/judge --concurrency 8`
+- Records: 11 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/judge-full.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| audit-judge opus:high | 22 | 22 | 0 | $0.422 |  |
+
+Recorded cost so far: $0.422.
+<!-- /ai-test-run:2026-12-19T05-42-06-788Z-claude-effort-ladderrun-ad07c7 -->
+
+<!-- ai-test-run:2026-12-19T05-42-26-427Z-claude-effort-ladderrun-2357ce -->
+### 2026-12-19 05:42 UTC · claude-effort-ladder run · requirements-audit · haiku:low
+
+- Status: **finished** (updated 2026-12-19 05:43:41 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/runs-low`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/records.jsonl --configs haiku:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/runs-low --concurrency 6`
+- Records: 20 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| requirements-audit haiku:low | 40 | 40 | 0 | $0.142 |  |
+
+Recorded cost so far: $0.142.
+<!-- /ai-test-run:2026-12-19T05-42-26-427Z-claude-effort-ladderrun-2357ce -->
+
+<!-- ai-test-run:2026-12-19T05-43-42-040Z-claude-effort-ladderrun-02f75a -->
+### 2026-12-19 05:43 UTC · claude-effort-ladder run · audit-judge · opus:high
+
+- Status: **finished** (updated 2026-12-19 05:43:56 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/judge2`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/judge-full2.jsonl --configs opus:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/judge2 --concurrency 8`
+- Records: 13 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/audit/inputs/judge-full2.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| audit-judge opus:high | 26 | 26 | 0 | $0.499 |  |
+
+Recorded cost so far: $0.499.
+<!-- /ai-test-run:2026-12-19T05-43-42-040Z-claude-effort-ladderrun-02f75a -->
+
+<!-- ai-test-run:2026-12-19T05-44-40-106Z-claude-effort-ladderrun-58a78d -->
+### 2026-12-19 05:44 UTC · claude-effort-ladder run · job-preference-interpretation · haiku:medium
+
+- Status: **finished** (updated 2026-12-19 05:45:02 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/interp`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/inputs/interp.jsonl --configs haiku:medium --reps 1 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/interp --concurrency 8`
+- Records: 8 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/inputs/interp.jsonl
+- Reps: 1
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-preference-interpretation haiku:medium | 8 | 7 | 0 | $0.047 |  |
+
+Recorded cost so far: $0.047.
+<!-- /ai-test-run:2026-12-19T05-44-40-106Z-claude-effort-ladderrun-58a78d -->
+
+<!-- ai-test-run:2026-12-19T05-45-03-119Z-claude-effort-ladderrun-25c347 -->
+### 2026-12-19 05:45 UTC · claude-effort-ladder run · job-role-audit · haiku:high
+
+- Status: **finished** (updated 2026-12-19 05:45:26 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/audit`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/inputs/audit.jsonl --configs haiku:high --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/audit --concurrency 8`
+- Records: 7 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/role/inputs/audit.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-role-audit haiku:high | 14 | 14 | 0 | $0.067 |  |
+
+Recorded cost so far: $0.067.
+<!-- /ai-test-run:2026-12-19T05-45-03-119Z-claude-effort-ladderrun-25c347 -->
+
+<!-- ai-test-run:2026-12-19T05-47-11-669Z-claude-effort-ladderrun-507be1 -->
+### 2026-12-19 05:47 UTC · claude-effort-ladder run · job-experience-band-assessment · haiku:low, haiku:medium, sonnet:low
+
+- Status: **finished** (updated 2026-12-19 05:49:27 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/band/runs`
+- Command: `node scripts/claude-effort-ladder.mjs run --records ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/band/inputs/records.jsonl --configs haiku:low,haiku:medium,sonnet:low --reps 2 --out ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/band/runs --concurrency 6`
+- Records: 14 from ~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19/band/inputs/records.jsonl
+- Reps: 2
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| job-experience-band-assessment haiku:low | 28 | 28 | 0 | $0.073 |  |
+| job-experience-band-assessment haiku:medium | 28 | 28 | 0 | $0.078 |  |
+| job-experience-band-assessment sonnet:low | 28 | 28 | 0 | $0.739 |  |
+
+Recorded cost so far: $0.890.
+<!-- /ai-test-run:2026-12-19T05-47-11-669Z-claude-effort-ladderrun-507be1 -->
+
+<!-- ai-test-run:2026-12-19T06-19-19-831Z-sweep-scores-77bd38 -->
+### 2026-12-19 06:19 UTC · sweep-scores · multiple · 2026-12-19 policy sweep, judged and validator scores
+
+- Status: **finished** (updated 2026-12-19 06:19:19 UTC)
+- Out dir: `~/Library/Application Support/Job Board/ai-test-runs/sweep-2026-12-19`
+
+| Arm | n | Valid | Failed | Cost | Notes |
+|---|---|---|---|---|---|
+| gap-review haiku:medium | 80 | 70 | 10 | $0.440 | 4/35 wrong on disputed rows |
+| gap-review haiku:high | 80 | 66 | 14 | $0.470 | 3/35 wrong |
+| gap-review sonnet:low | 80 | 76 | 4 | $4.550 | 5/37 wrong |
+| comp-assessment haiku:medium | 24 | 17 | 7 | $1.770 |  |
+| comp-assessment sonnet:low | 24 | 21 | 3 | $6.160 |  |
+| comp-assessment sonnet:medium | 24 | 22 | 2 | $6.760 |  |
+| preferences-draft opus:high | 8 | 8 | 0 | $0.690 | judge 8.25/10 |
+| preferences-draft sonnet:medium | 8 | 8 | 0 | $0.300 | 7.12/10 |
+| preferences-draft haiku:high | 8 | 8 | 0 | $0.020 | 5.69/10 |
+
+Recorded cost so far: $21.16.
+- Note: requirements-audit, location and experience-band scores are in the doc log entry and rows. Scripts: scripts/ in the out dir.
+<!-- /ai-test-run:2026-12-19T06-19-19-831Z-sweep-scores-77bd38 -->

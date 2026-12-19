@@ -32,6 +32,9 @@ export const APPLICATION_STAGE_PROFILES = Object.freeze({
   convert: Object.freeze({ model: CLAUDE_SONNET_MODEL, effort: 'medium' }),
   // requirements-adjudication, 2026-11-10: Sonnet low matched a production rerun (Sonnet high) at 91.3% decision agreement on 54 real prompts at 7% less; every Haiku setting failed (68-77%) (docs/ai-model-selection.md).
   'requirements-adjudication': Object.freeze({ model: CLAUDE_SONNET_MODEL, effort: 'low' }),
+  // requirements-audit, 2026-12-19: Sonnet low (was the Sonnet high default). On 20 real prompts x 2 runs it disagreed with the requirements
+  // pass on 4 and 2 jobs against Sonnet high's 3 and 2; every Haiku setting disagreed on 5-7 (docs/ai-model-selection.md).
+  'requirements-audit': Object.freeze({ model: CLAUDE_SONNET_MODEL, effort: 'low' }),
   // verify-correction, 2026-11-10: Haiku medium matched production in blind judging of final bundles over 7 jobs (mean 7.57 vs 7.43 and 7.29 for two Sonnet high runs) with acceptance within the production pair and 30-43% lower stage cost; Haiku low failed (docs/ai-model-selection.md).
   'verify-correction': Object.freeze({ model: CLAUDE_HAIKU_MODEL, effort: 'medium' }),
   'fit-correction': Object.freeze({ model: CLAUDE_SONNET_MODEL, effort: 'high' }),

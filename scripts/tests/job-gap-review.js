@@ -9,6 +9,8 @@ import {
   summarizeGapReviews,
   validateGapReviewSubmission,
 } from '../../shared/electron/ipc/jobGapReview.js';
+import { JOB_GAP_REVIEW_SCHEMA } from '../../shared/electron/ipc/aiSchemas.js';
+import { validateResponseSchema } from '../../shared/electron/ipc/schemaValidation.js';
 import { validateAndNormalizeFitAssessment } from '../../shared/electron/ipc/jobFitAssessment.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -159,6 +161,16 @@ export default [
       const review = validate(response([verdict('r1', { verdict: 'priority', priority: 'important', jobEvidence: 'a clause the posting never states' }), verdict('r2')]), job);
       const result = applyGapReview(job, review.reviews[0], { candidateText: CANDIDATE_TEXT, jobText: JOB_TEXT, threshold: BAR, reviewedAt: 1234 });
       assert(result.fitAssessment.gapReview.changes.some(change => change.kind === 'rejected') && result.adjustedScore === 69, 'an unsupported quote is ignored by the host without changing fit');
+    },
+  },
+  {
+    name: 'Gap review: an over-long explanation is trimmed, not rejected',
+    run: () => {
+      const value = response([verdict('r1', { explanation: '\u{1F600}'.repeat(500) }), verdict('r2')]);
+      const errors = validateResponseSchema(value, JOB_GAP_REVIEW_SCHEMA);
+      assert(errors.length === 0, `schema rejected: ${JSON.stringify(errors)}`);
+      const [row] = validate(value).reviews[0].rows;
+      assert(row.explanation === '\u{1F600}'.repeat(200), 'the explanation is cut at 200 characters without splitting one');
     },
   },
   {
