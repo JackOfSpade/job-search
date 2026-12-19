@@ -271,7 +271,7 @@ Every call is Proven or one of the items below. Each item says what it needs.
 
 ### 2026-12-19: `job-gap-review` explanation length no longer rejects (level 1, no test)
 
-The 200-character limit on `explanation` left the response schema; the validator now trims the text, which nothing reads. The check got looser, so the baseline and Haiku medium stand. Uncommitted when written: once committed, add the hash here.
+The 200-character limit on `explanation` left the response schema; the validator now trims the text, which nothing reads. The check got looser, so the baseline and Haiku medium stand. Committed in 7dc1637b, with the changes in the next entry.
 
 ### 2026-12-19 (second entry): sweep of every call that did not meet the policy
 
@@ -279,7 +279,7 @@ The owner asked for the needed tests to be run and the recommended settings appl
 
 **Changed**
 - `requirements-audit`: Sonnet high (default) to **Sonnet low**. First test on Claude, 20 real prompts x 2 runs. All settings agreed with Sonnet high on over 99% of units, and 17 of 18 disputed units were borderline to the Opus judge (run twice). The downstream measure decided: jobs disagreeing with the same job's requirements pass, of 20, were Sonnet high 3 and 2, Sonnet low 4 and 2, Haiku high 6 and 6, Haiku medium 5 and 6, Haiku low 6 and 7. Sonnet low is about 7% cheaper than high; Haiku is about 12x cheaper but doubles the adjudications. No live bundle arm.
-- `job-gap-review`: Haiku high to **Haiku medium**. 40 real prompts x 2 runs: passed the app's checks Haiku medium 70/80, Haiku high 66/80, Sonnet low 76/80 ($0.0055, $0.0059, $0.057 a call); stored production 29/40. Wrong verdicts on the disputed rows (Opus judge x 2): Haiku medium 4/35, Haiku high 3/35, Sonnet low 5/37. Most rejections are an explanation over 200 characters; the prompt states that limit only in the schema (worth fixing in code or prompt).
+- `job-gap-review`: Haiku high to **Haiku medium**. 40 real prompts x 2 runs: passed the app's checks Haiku medium 70/80, Haiku high 66/80, Sonnet low 76/80 ($0.0055, $0.0059, $0.057 a call); stored production 29/40. Wrong verdicts on the disputed rows (Opus judge x 2): Haiku medium 4/35, Haiku high 3/35, Sonnet low 5/37. Most rejections are an explanation over 200 characters; the prompt states that limit only in the schema (fixed the same day: see the entry above).
 
 **Kept, now tested**
 - `job-search-preferences-draft` Opus high and `job-search-location` Haiku low: first tests (see rows).
