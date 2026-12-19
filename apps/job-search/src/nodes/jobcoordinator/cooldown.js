@@ -22,6 +22,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
   const freshByMember = {};
   const careerChangedByMember = {};
   const catchingUpByMember = {};
+  const editedSettingsByMember = {};
   const keptDifferences = [];
   for (const member of members) {
     const data = member.data;
@@ -36,6 +37,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
     freshByMember[member.memberId] = partition.fresh;
     careerChangedByMember[member.memberId] = partition.careerChanged;
     catchingUpByMember[member.memberId] = partition.catchingUp || [];
+    editedSettingsByMember[member.memberId] = partition.editedSettings || [];
     keptDifferences.push(...Object.values({ ...savedCareerDifferences(data), ...(partition.careerDifferences || {}) }).filter(Number.isFinite));
   }
   const unionDue = [...new Set(Object.values(dueByMember).flat())];
@@ -48,6 +50,7 @@ export async function planMemberCooldowns(members, { now = () => new Date(), com
     freshByMember,
     careerChangedByMember,
     catchingUpByMember,
+    editedSettingsByMember,
     careerChangeNote,
     unionDue,
     earliestNextEligibleAt: allFresh.length > 0 ? Math.min(...allFresh.map(entry => entry.nextEligibleAt)) : null,
@@ -62,6 +65,11 @@ export function describeCooldownPlan(plan, memberIds) {
     if (changed.length > 0) {
       lines.push(`Career data changed since the last search, so the 24-hour cooldown is lifted for ${memberId}: `
         + changed.map(entry => `${sourceName(entry.sourceId)} (${Math.round(entry.difference * 100)}% different)`).join(', '));
+    }
+    const edited = plan.editedSettingsByMember?.[memberId] || [];
+    if (edited.length > 0) {
+      lines.push(`Search settings changed since the last search, so the 24-hour cooldown is lifted for ${memberId}: `
+        + edited.map(entry => `${sourceName(entry.sourceId)} (${entry.reason === 'location' ? 'new location' : 'preferences changed'})`).join(', '));
     }
     const catchingUp = plan.catchingUpByMember?.[memberId] || [];
     if (catchingUp.length > 0) {

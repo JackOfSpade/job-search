@@ -12,6 +12,8 @@ import { multiLocationSearchCountry } from '../../../../../shared/src/utils/jobS
 import {
   coverageSourceIdsForLocation,
   resolveJobSearchSourceWindows,
+  resolveSourceQueryKnowledge,
+  serializeJobSearchWindow,
   sourceFinishedQueriesForRun,
   sourceOwedKeysForRun,
   sourceReadContextKey,
@@ -24,6 +26,7 @@ import {
   coordinatorUnionSources,
   mergeCoordinatorQueries,
 } from '../../../../../shared/src/utils/jobCoordinatorPlan.js';
+import { resolveJobSearchDateWindow } from '../../../../../shared/src/utils/jobSearchDateWindow.js';
 import { initialJobSearchLookbackDays, normalizeResumeProfileFingerprint } from '../../../../../shared/src/utils/jobSearchRunPrep.js';
 
 /** What a member's own settings say it will search, exactly as its solo run reads them. */
@@ -84,6 +87,26 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
   const windows = resolveJobSearchSourceWindows(
     data, memberId, settings.sourceIds, now, initialJobSearchLookbackDays(data),
   );
+  // A platform with a bookmark but queries it never searched widens to the
+  // first-scan lookback; the queries it knows are listed so they can resume.
+  const lookbackDays = initialJobSearchLookbackDays(data);
+  const knowledge = resolveSourceQueryKnowledge(data, memberId, settings.sourceIds, prep.flatQueries, now, lookbackDays);
+  const knownQueryWindows = {};
+  let searchWindow = windows.runWindow;
+  let runAnchorTimestamp = windows.runAnchor?.timestamp ?? null;
+  for (const [sourceId, entry] of Object.entries(knowledge)) {
+    if (entry.newQueries.length === 0) continue;
+    knownQueryWindows[sourceId] = { window: entry.knownWindow, queries: entry.knownQueries };
+    const firstScan = serializeJobSearchWindow(resolveJobSearchDateWindow(null, now, lookbackDays), 'initial-lookback');
+    const current = windows.sourceWindows[sourceId];
+    if (current && firstScan.startTimestamp < current.startTimestamp) {
+      windows.sourceWindows[sourceId] = firstScan;
+      if (searchWindow == null || firstScan.startTimestamp < searchWindow.startTimestamp) {
+        searchWindow = firstScan;
+        runAnchorTimestamp = null;
+      }
+    }
+  }
   const snapshot = {
     memberId,
     careerSnapshotId,
@@ -96,9 +119,9 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
     rawLocation: settings.locationText,
     collectionLimits: settings.limits,
     enabledSourceIds: settings.sourceIds,
-    searchWindow: windows.runWindow,
+    searchWindow,
     sourceSearchWindows: windows.sourceWindows,
-    lastCompletedRunAt: windows.runAnchor?.timestamp ?? null,
+    lastCompletedRunAt: runAnchorTimestamp,
     profileFingerprint: normalizeResumeProfileFingerprint(data?.resumeFingerprint),
     searchCountry: multiLocation ? multiLocationSearchCountry(settings.searchLocation) : null,
   };
@@ -106,7 +129,8 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
     memberId,
     locationKey: settings.locationText,
     readContextKey: sourceReadContextKey(data?.jobPreferences),
-    lookbackDays: initialJobSearchLookbackDays(data),
+    lookbackDays,
+    ...(Object.keys(knownQueryWindows).length > 0 ? { knownQueryWindows } : {}),
   };
   // What the member's earlier runs left for this one, as its solo run reads
   // them: its own location and read context, over the platforms it takes part in.
@@ -115,6 +139,7 @@ export function buildMemberSnapshot({ memberId, data, careerSnapshotId, prep, no
     owedKeys: sourceOwedKeysForRun(data, settings.sourceIds, settings.locationText),
     readKeys: sourceReadKeysForRun(data, settings.sourceIds, settings.locationText, local.readContextKey),
     finishedQueries: sourceFinishedQueriesForRun(data, settings.sourceIds, settings.locationText),
+    ...(Object.keys(knownQueryWindows).length > 0 ? { knownQueryWindows } : {}),
   };
   return { snapshot, local, carry };
 }
@@ -137,6 +162,7 @@ export function mergeCoordinatorCarryOvers(snapshots, carries, pairs) {
   const sourceOwedKeys = {};
   const sourceReadKeys = {};
   const sourceFinishedQueries = {};
+  const sourceKnownQueryWindows = {};
   for (const sourceId of sourceIds) {
     const askers = snapshots.filter(snapshot => takes(snapshot, sourceId));
     const owed = new Set();
@@ -164,6 +190,29 @@ export function mergeCoordinatorCarryOvers(snapshots, carries, pairs) {
     });
     const finishedHere = [...byText].filter(([, entry]) => entry.ok && entry.asked).map(([text]) => text);
     if (finishedHere.length > 0) sourceFinishedQueries[sourceId] = finishedHere;
+
+    // Queries every asking member already searched here, with the earliest of
+    // their bookmark windows.
+    const known = new Map();
+    pairs.queries.forEach((text, index) => {
+      const pairAskers = (pairs.queryMembers[index] || [])
+        .map(memberId => snapshots.find(snapshot => snapshot.memberId === memberId))
+        .filter(snapshot => snapshot && takes(snapshot, sourceId));
+      const entry = known.get(text) || { ok: true, asked: false, window: null };
+      for (const snapshot of pairAskers) {
+        entry.asked = true;
+        const own = carryOf.get(snapshot.memberId)?.knownQueryWindows?.[sourceId];
+        if (!own || !own.window || !(own.queries || []).some(candidate => carryQueryText(candidate).toLowerCase() === text.toLowerCase())) {
+          entry.ok = false;
+          continue;
+        }
+        if (!entry.window || own.window.startTimestamp < entry.window.startTimestamp) entry.window = own.window;
+      }
+      known.set(text, entry);
+    });
+    const knownHere = [...known].filter(([, entry]) => entry.ok && entry.asked)
+      .map(([query, entry]) => ({ query, window: entry.window }));
+    if (knownHere.length > 0) sourceKnownQueryWindows[sourceId] = knownHere;
   }
   // Per member: the listings it read earlier and does not owe. A member's solo run
   // never opens them, so another member's need to open one must not hand it to this one.
@@ -176,7 +225,7 @@ export function mergeCoordinatorCarryOvers(snapshots, carries, pairs) {
       if (keys.length > 0) (memberReadKeys[snapshot.memberId] ||= {})[sourceId] = keys;
     }
   }
-  return { sourceOwedKeys, sourceReadKeys, sourceFinishedQueries, memberReadKeys };
+  return { sourceOwedKeys, sourceReadKeys, sourceFinishedQueries, memberReadKeys, sourceKnownQueryWindows };
 }
 
 /** The run's date window: on every platform the earliest start any member needs. */
@@ -222,7 +271,7 @@ export function buildCoordinatorSearchPayload({
   // (manifest carriedInputs) and applies it again on top of the saved ledger.
   const carried = Array.isArray(carryOvers)
     ? mergeCoordinatorCarryOvers(snapshots, carryOvers, pairs)
-    : { sourceOwedKeys: null, sourceReadKeys: null, sourceFinishedQueries: null, memberReadKeys: null };
+    : { sourceOwedKeys: null, sourceReadKeys: null, sourceFinishedQueries: null, memberReadKeys: null, sourceKnownQueryWindows: null };
   const windows = unionSourceWindows(snapshots);
   // One first-run member (no anchor) makes the members' own anchor null, and the handler would then derive the
   // plain initial-lookback window and drop every older per-platform start, so a member bookmarked further back would
@@ -265,6 +314,7 @@ export function buildCoordinatorSearchPayload({
     sourceReadKeys: carried.sourceReadKeys,
     sourceOwedKeys: carried.sourceOwedKeys,
     memberReadKeys: carried.memberReadKeys,
+    sourceKnownQueryWindows: carried.sourceKnownQueryWindows,
     runOrigin,
     profileInputMode: 'stored-profile',
   };

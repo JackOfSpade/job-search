@@ -22,6 +22,9 @@ const frozenMember = (entry) => ({
   searchWindow: entry.searchWindow || null,
   sourceSearchWindows: entry.sourceSearchWindows || {},
   lastCompletedRunAt: entry.lastCompletedRunAt ?? null,
+  // The settings the windows were frozen for; a recovery refuses when either has since changed.
+  ...(typeof entry.locationText === 'string' ? { locationText: entry.locationText } : {}),
+  ...(typeof entry.preferencesKey === 'string' ? { preferencesKey: entry.preferencesKey } : {}),
   pending: null,
 });
 
@@ -102,7 +105,7 @@ export function preSearchMarkerHasPendingStep(marker) {
  * connected since is not part of the saved run and sits it out. Returns
  * `{ ok: true, recovery, runId, dueByMember, marker }` or `{ ok: false, error }`.
  */
-export function resolvePreSearchRecovery(value, { coordinatorId, memberIds }) {
+export function resolvePreSearchRecovery(value, { coordinatorId, memberIds, currentByMember = null }) {
   const marker = readPreSearchMarker(value, coordinatorId);
   if (!marker) {
     return { ok: false, error: 'This saved Coordinator step is missing its original search window. Discard it before starting a new search.' };
@@ -111,6 +114,18 @@ export function resolvePreSearchRecovery(value, { coordinatorId, memberIds }) {
   const saved = Object.keys(marker.members).sort();
   if (saved.length === 0 || saved.some(memberId => !current.has(memberId))) {
     return { ok: false, error: 'The connected Job Searches changed since this step was saved. Discard it before starting a new search.' };
+  }
+  // Fail closed when the location or Search Preferences changed while paused. A frozen field a
+  // marker never saved is not compared.
+  const settingsChanged = saved.some((memberId) => {
+    const frozen = marker.members[memberId];
+    const now = currentByMember?.[memberId];
+    if (typeof frozen?.locationText === 'string' && frozen.locationText !== (now?.locationText ?? '')) return true;
+    if (typeof frozen?.preferencesKey === 'string' && frozen.preferencesKey !== (now?.preferencesKey ?? '')) return true;
+    return false;
+  });
+  if (settingsChanged) {
+    return { ok: false, error: 'The location or Search Preferences changed since this step was saved. Discard it before starting a new search.' };
   }
   return {
     ok: true,

@@ -2,6 +2,7 @@
 // Indeed resume plan, Glassdoor buckets), the query fan-out and HTTP-source fetcher,
 // job location resolution, egress-IP and abortable-delay utilities, locked LinkedIn
 // enrichment and the cooldown probe.
+import { normalizeSourceQueryKey } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
 import { computeResumeStartPagesByQuery, sanitizeJobSearchSourceWindows, sanitizeJobSearchWindow } from '../../../../../shared/electron/ipc/jobRunStaging.js';
 import { normalizeJobSearchInitialLookbackDays, providerLookbackDaysForStart, resolveJobSearchDateWindow, startOfLocalDay } from '../../../../../shared/src/utils/jobSearchDateWindow.js';
 import { withSharedProfileLock } from '../../../../../shared/electron/ipc/sharedProfileLock.js';
@@ -119,6 +120,52 @@ export function narrowJobSearchSourceWindows(rawSourceWindows, runWindow, now = 
     out[sourceId] = effectiveJobSearchWindow(entry, null, null, clock);
   }
   return out;
+}
+
+/**
+ * Sanitize the renderer's already-searched queries per platform
+ * (`sourceKnownQueryWindows[sourceId] = [{ query, window }]`) into
+ * { sourceId: Map(normalized query key -> window) }. Shape-checked like the
+ * source windows and never outside the run window. Whether a window is used
+ * is decided by `queryWalkWindow`, which only ever shortens a walk.
+ */
+export function narrowKnownQueryWindows(rawKnown, runWindow, now = new Date()) {
+  const run = serializableJobSearchWindow(runWindow);
+  const out = {};
+  if (!run || !rawKnown || typeof rawKnown !== 'object' || Array.isArray(rawKnown)) return out;
+  const clock = now instanceof Date ? new Date(now.getTime()) : new Date(now);
+  for (const [sourceId, list] of Object.entries(rawKnown)) {
+    if (!Array.isArray(list) || !/^[A-Za-z0-9_-]{1,64}$/.test(sourceId)) continue;
+    const byQuery = new Map();
+    for (const item of list.slice(0, 200)) {
+      const key = normalizeSourceQueryKey(item?.query);
+      if (!key) continue;
+      const entry = sanitizeJobSearchSourceWindows({ w: item?.window }).w;
+      if (!Number.isFinite(entry?.startTimestamp)) continue;
+      if (entry.startTimestamp < run.startTimestamp || entry.startTimestamp > clock.getTime()) continue;
+      const window = effectiveJobSearchWindow(entry, null, null, clock);
+      const have = byQuery.get(key);
+      if (!have || window.startTimestamp < have.startTimestamp) byQuery.set(key, window);
+    }
+    if (byQuery.size > 0) out[sourceId] = byQuery;
+  }
+  return out;
+}
+
+/**
+ * The walk for one query: the query's own known window when it is narrower than
+ * the source's, else the source's. { days, startTimestamp }; never wider.
+ */
+export function queryWalkWindow(knownBySource, sourceId, query, sourceDays, sourceStart) {
+  const known = knownBySource instanceof Object && knownBySource[sourceId] instanceof Map
+    ? knownBySource[sourceId].get(normalizeSourceQueryKey(query)) : null;
+  const ownDays = Number(known?.providerLookbackDays);
+  const ownStart = Number(known?.startTimestamp);
+  const days = Number.isFinite(ownDays) && ownDays > 0 ? Math.min(sourceDays, Math.max(1, Math.floor(ownDays))) : sourceDays;
+  const start = Number.isFinite(ownStart) && Number.isFinite(Number(sourceStart)) && ownStart > Number(sourceStart)
+    ? ownStart : sourceStart;
+  // Only shorten both together, so a mismatched pair never widens either.
+  return { days, startTimestamp: start };
 }
 
 /**
@@ -676,6 +723,8 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
     collectionStartTimestamp = null,
     maxAgeDaysBySource = null,
     collectionStartTimestampBySource = null,
+    // narrowKnownQueryWindows output: per-query walk windows (only ever shorter).
+    knownQueryWindowsBySource = null,
     // sourceId → test for "an earlier run already read or showed this listing".
     alreadyReadBySource = null,
     // sourceId → test for "this listing is still owed from an earlier scan".
@@ -821,14 +870,14 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
     const requestedSourceDays = maxAgeDaysBySource && Object.hasOwn(maxAgeDaysBySource, sourceId)
       ? Number(maxAgeDaysBySource[sourceId])
       : NaN;
-    const sourceDays = Number.isFinite(requestedSourceDays) && requestedSourceDays > 0
+    const platformDays = Number.isFinite(requestedSourceDays) && requestedSourceDays > 0
       ? Math.max(1, Math.floor(requestedSourceDays))
       : days;
     const requestedSourceStart = collectionStartTimestampBySource
       && Object.hasOwn(collectionStartTimestampBySource, sourceId)
       ? Number(collectionStartTimestampBySource[sourceId])
       : NaN;
-    const sourceCollectionStartTimestamp = Number.isFinite(requestedSourceStart)
+    const platformCollectionStartTimestamp = Number.isFinite(requestedSourceStart)
       ? requestedSourceStart
       : collectionStartTimestamp;
 
@@ -842,6 +891,10 @@ export function buildJobTasks(queries, maxAgeDays, opts = {}, location = '', col
       // A source runs only for the pairs whose location it can serve.
       if (typeof pairs?.eligible === 'function' && !pairs.eligible(sourceId, queryIndex)) continue;
       const where = whereFor(queryIndex);
+      // A query already searched on this platform walks its own narrower window.
+      const walk = queryWalkWindow(knownQueryWindowsBySource, sourceId, q, platformDays, platformCollectionStartTimestamp);
+      const sourceDays = walk.days;
+      const sourceCollectionStartTimestamp = walk.startTimestamp;
       const unlimitedPages = unlimitedPagesFor(queryIndex);
       const queryLimits = limitsFor(queryIndex);
       const queryPlan = startPageBySourceQuery?.[sourceId]?.[queryIndex];
@@ -1243,6 +1296,8 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   onSightings = null,
   // Who this run is, for the site slot each source takes ({ nodeId, runId, kind }).
   slotOwner = null,
+  // narrowKnownQueryWindows output; an already-searched query's own shorter window.
+  knownQueryWindowsBySource = null,
 } = {}) {
   // Route progress through the caller's recorder (emitProgress) so the five
   // pure-HTTP sources appear in jobsTelemetry.sourceEvents — without this they
@@ -1257,11 +1312,21 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
   const days = Math.max(1, Math.floor(maxAgeDays || DEFAULT_MAX_AGE_DAYS));
   // A platform with its own (narrower) window uses ITS horizon for the server-side
   // request; every other platform keeps the run window verbatim.
-  const daysForSource = (sourceId) => {
+  // `query` (text, or a list of texts for one request covering them all) lets an
+  // already-searched query use its own narrower window; it never widens.
+  const platformDaysForSource = (sourceId) => {
     const requested = maxAgeDaysBySource && Object.hasOwn(maxAgeDaysBySource, sourceId)
       ? Number(maxAgeDaysBySource[sourceId])
       : NaN;
     return Number.isFinite(requested) && requested > 0 ? Math.max(1, Math.floor(requested)) : days;
+  };
+  const daysForSource = (sourceId, query = null) => {
+    const platform = platformDaysForSource(sourceId);
+    if (query == null || !knownQueryWindowsBySource) return platform;
+    const texts = Array.isArray(query) ? query : [query];
+    if (texts.length === 0) return platform;
+    // One request for several queries needs the widest of their windows.
+    return Math.max(...texts.map(text => queryWalkWindow(knownQueryWindowsBySource, sourceId, text, platform, null).days));
   };
   const limits = normalizeJobCollectionLimits(collectionLimits);
   // This is a per-query retrieval budget, not the final source aggregate. The
@@ -1323,7 +1388,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     // already finished are left out (see carriedFinishedQueries in search-jobs),
     // and a resumed run leaves out the ones this run already checkpointed.
     { sourceId: 'linkedin',      fn: async (s) => {
-      const result = await fetchLinkedInJobs(linkedInPlan.entries.map(entry => entry.query), s, daysForSource('linkedin'), location, ({ completed, count, detail }) => {
+      const result = await fetchLinkedInJobs(linkedInPlan.entries.map(entry => entry.query), s, daysForSource('linkedin', linkedInPlan.entries.map(entry => entry.query)), location, ({ completed, count, detail }) => {
       // Intermediate heartbeat during LinkedIn's multi-minute paced walk — without
       // this the pre-loop 'searching' stamp below is the only event LinkedIn ever
       // emits until it fully resolves, which reads as a stale/hung task in a bug
@@ -1383,7 +1448,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
     } },
     // USAJobs now walks its pager to the provider's own reported total, which
     // for a broad keyword is ~1000 rows rather than the old single 150-row page.
-    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, countQueries('usajobs', pairFetch('usajobs', (q, sig, where) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs'), where, usajobsRowBudget))), s, Infinity, 0, 'USAJobs API') },
+    { sourceId: 'usajobs',       fn: (s) => queryFanOut(queries, countQueries('usajobs', pairFetch('usajobs', (q, sig, where) => fetchUSAJobs(q, apiKey, email, sig, daysForSource('usajobs', q), where, usajobsRowBudget))), s, Infinity, 0, 'USAJobs API') },
     { sourceId: 'remoteok',      fn: (s) => fetchRemoteOKJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'weworkremotely',fn: (s) => fetchWeWorkRemotelyJobs(queries, s, wholeFeedGeoTerms) },
     { sourceId: 'dice',          fn: async (s) => {
@@ -1429,7 +1494,7 @@ export async function fetchHttpSources(queries, sender, signal = null, nodeId = 
       };
       const throttleRetry = { waitsMs: DICE_THROTTLE_RETRY_WAITS_MS, gate, onWait, onWaitEnd };
       try {
-        return await queryFanOut(queries, countQueries('dice', pairFetch('dice', (q, sig, where, queryLimits) => fetchDiceListings(q, where, sig, daysForSource('dice'), queryLimits, { throttleRetry }))), s, 4, 350, 'Dice API');
+        return await queryFanOut(queries, countQueries('dice', pairFetch('dice', (q, sig, where, queryLimits) => fetchDiceListings(q, where, sig, daysForSource('dice', q), queryLimits, { throttleRetry }))), s, 4, 350, 'Dice API');
       } finally {
         stopTicker();
         if (latest || waiting) {

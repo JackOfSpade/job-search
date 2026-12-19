@@ -40,16 +40,15 @@ const SETTING_CONTROL_LABELS = {
 // normal case) — no empty container, no "no issues" filler line.
 // Exported so both render states (this file's done state and JobSearchNode's
 // empty/draft state) share one implementation instead of two copies that can
-// drift — these advisories matter MOST before the first run, since every
-// setting they'd help you catch freezes the moment that run starts.
-export function SearchPreferencesAdvisories({ searchBriefPlan, completedLocked = false }) {
+// drift.
+export function SearchPreferencesAdvisories({ searchBriefPlan, completed = false }) {
   const settingConflicts = Array.isArray(searchBriefPlan?.settingConflicts)
     ? searchBriefPlan.settingConflicts
     : [];
   const warnings = Array.isArray(searchBriefPlan?.warnings) ? searchBriefPlan.warnings : [];
   if (settingConflicts.length === 0 && warnings.length === 0) return null;
 
-  if (completedLocked) {
+  if (completed) {
     return (
       <div className="rounded-md border border-white/10 bg-white/[0.025] px-2 py-1.5 text-[9px] leading-snug text-white/45">
         <p className="font-medium text-white/60">Original preferences notes</p>
@@ -180,21 +179,9 @@ export function JobSearchDoneState({
   setJobPreferences,
   // True while the box holds the AI's untouched Search Preferences.
   preferencesAiWritten = false,
-  // SETTINGS LOCKING: the durable, once-ever resolved role list (data.resolvedRoles
-  // on the hub). Non-empty means the preferences have been resolved and EVERY
-  // user-configurable setting on this hub — preferences, location, remote
-  // residences, depth, and platforms — is now PERMANENTLY
-  // read-only, so a re-scan reproduces the exact same search. This is
-  // distinct from `locked` above, which is the hub's transient "busy right
-  // now" lock (a queued run, a hub lock) and clears on its own. Do NOT fold
-  // settingsFrozen into `locked` — a future merge would let settings reopen
-  // the moment a queued run finishes, defeating reproducibility. This one
-  // only clears via Clear career data (or a career-data-wiping Reset),
-  // never on a timer or a completed run.
+  // The roles the last search resolved (data.resolvedRoles on the hub).
   resolvedRoles = [],
-  // The actual lock-existence sentinel — see the inline `settingsFrozen`
-  // derivation below for why this (not `resolvedRoles.length`) is what
-  // decides the freeze.
+  // Set once roles have been resolved, even when that yielded none.
   resolvedRolesMeta = null,
   // The LOCKED plan (data.searchBriefPlan) — distinct from `jobPreferencePlan`
   // below, which is the plan used to evaluate/filter THIS run's results and
@@ -231,13 +218,8 @@ export function JobSearchDoneState({
   locationScrapeGroups = null,
 }) {
   const { addToast } = useToast();
-  // The settings are frozen once a resolution has run. resolvedRolesMeta is written
-  // exactly when one did, so it is the sentinel: an empty resolvedRoles list is a
-  // valid locked result and cannot tell a locked hub from one that never locked.
-  // This repeats hasResolvedRoleLock from JobSearchNode.jsx, which imports this
-  // file, so importing it here would be circular.
-  const settingsFrozen = !!(resolvedRolesMeta && typeof resolvedRolesMeta === 'object');
-  const [setupOpen, setSetupOpen] = useState(() => !settingsFrozen);
+  const rolesResolved = !!(resolvedRolesMeta && typeof resolvedRolesMeta === 'object');
+  const [setupOpen, setSetupOpen] = useState(() => !rolesResolved);
   const lastCompletedRunAtText = formatCompletionTimestamp(lastCompletedRunAt);
   // `testMode` is retained only for old persisted hubs. New runs record the
   // actual scoring behavior through `aiSkipped` / `collectionOnly`.
@@ -470,7 +452,7 @@ export function JobSearchDoneState({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <summary className="cursor-pointer text-[9px] text-white/45">
-            Search setup{settingsFrozen ? ' · preferences editable' : ''}
+            Search setup
           </summary>
           <div className="mt-1.5 flex flex-col items-stretch gap-1.5">
           <label className="flex flex-col gap-1 text-[10px] text-white/40">
@@ -488,14 +470,14 @@ export function JobSearchDoneState({
             />
             {/* A role list is refreshed when saved jobs are re-evaluated. An
                 empty preferences intentionally produces no search titles. */}
-            {settingsFrozen && (
+            {rolesResolved && (
               <p className="text-[9px] leading-snug text-emerald-300/55">
                 {resolvedRoles.length > 0
                   ? `Current roles: ${resolvedRoles.join(', ')}`
                   : 'No specific roles are saved, so searches are not narrowed to a role list.'}
               </p>
             )}
-            <SearchPreferencesAdvisories searchBriefPlan={searchBriefPlan} completedLocked={settingsFrozen} />
+            <SearchPreferencesAdvisories searchBriefPlan={searchBriefPlan} completed={rolesResolved} />
             {normalizedTitleOperatorWarnings.length > 0 && (
               <div className="rounded-md border border-white/10 bg-white/[0.025] px-2 py-1.5 text-[9px] leading-snug text-white/45">
                 <p className="font-medium text-white/60">Saved search-title note</p>
@@ -509,12 +491,10 @@ export function JobSearchDoneState({
             searchLocations={searchLocations}
             setSearchLocations={setSearchLocations}
             compact
-            disabled={settingsFrozen}
           />
           <JobCollectionLimitsControl
             collectionLimits={collectionLimits}
             setCollectionLimits={setCollectionLimits}
-            disabled={settingsFrozen}
           />
           <JobPlatformSelectionControl
             enabledSourceIds={enabledSourceIds}
@@ -522,7 +502,6 @@ export function JobSearchDoneState({
             collectionLimits={collectionLimits}
             availableSourceIds={availableSourceIds}
             searchLocation={searchLocation}
-            disabled={settingsFrozen}
           />
           </div>
         </details>

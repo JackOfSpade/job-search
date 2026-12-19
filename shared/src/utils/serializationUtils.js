@@ -413,9 +413,7 @@ export function migrateMergedTargetRoleIntoPreferences(nodes) {
  * interpret them, because 'brief' skipped that step entirely. Under the
  * single mode there is no more "skip the AI" path, so that lock is no longer
  * a valid answer to "what should this hub search" and must be cleared to
- * force one real re-resolution. `settingsFrozen` (JobSearchNode.jsx) derives
- * entirely from `resolvedRolesMeta`, so clearing it also unfreezes the hub's
- * settings — there is no separate persisted freeze flag to touch. A
+ * force one real re-resolution. A
  * 'generated' lock is left intact: the AI already determined those roles
  * under a process that still exists unchanged, so the lock stays valid.
  *

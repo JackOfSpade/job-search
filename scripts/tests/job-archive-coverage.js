@@ -535,7 +535,8 @@ export default [
       assert.ok(handler.indexOf('await coveragePlanPromise') < handler.indexOf('const candidateTasks = buildJobTasks('), 'the plan is known before the tasks');
       assert.match(handler, /maxAgeDaysBySource: walkAgeDaysBySource\(\),/);
       assert.match(handler, /collectionStartTimestampBySource: walkPostedSinceBySource\(\),/);
-      assert.match(handler, /walkAgeDaysFor\('indeed'\)/);
+      assert.match(handler, /walkAgeDaysForQueries\('indeed', indeedPlan\.queries\)/);
+      assert.match(handler, /const walkAgeDaysForQueries = \(sourceId, queryTexts\) => \{\s*const platform = walkAgeDaysFor\(sourceId\);/);
       assert.match(handler, /walkPostedSinceFor\('indeed'\)/);
       assert.match(handler, /\}, walkAgeDaysBySource\(\), carriedQueriesBySource,/);
       assert.match(handler, /archiveRun\.setWalkPlan\(\{ horizonBySource: coveragePlan\.horizonBySource/);

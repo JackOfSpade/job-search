@@ -54,9 +54,35 @@ function mergeCoverage(a, b) {
     const eb = hasOwn(b, id) ? b[id] : null;
     if (!eb) out[id] = ea;
     else if (!ea) out[id] = eb;
-    else out[id] = (num(eb.completedAt) ?? -Infinity) > (num(ea.completedAt) ?? -Infinity) ? eb : ea;
+    else {
+      const bWins = (num(eb.completedAt) ?? -Infinity) > (num(ea.completedAt) ?? -Infinity);
+      out[id] = mergeLocations(bWins ? eb : ea, bWins ? ea : eb);
+    }
   }
   return out;
+}
+
+const MAX_OTHER_LOCATIONS = 5;
+
+// Keeps the winner, plus the newest bookmark per other location from both sides.
+function mergeLocations(winner, loser) {
+  const own = typeof winner.locationKey === 'string' ? winner.locationKey : '';
+  const best = {};
+  const offer = (key, bookmark) => {
+    if (!key || key === own || !isObj(bookmark)) return;
+    const { locationKey: _k, otherLocations: _o, ...kept } = bookmark;
+    if (!hasOwn(best, key) || (num(kept.completedAt) ?? -Infinity) > (num(best[key].completedAt) ?? -Infinity)) best[key] = kept;
+  };
+  for (const side of [winner, loser]) {
+    for (const [key, bookmark] of Object.entries(isObj(side.otherLocations) ? side.otherLocations : {})) offer(key, bookmark);
+    if (typeof side.locationKey === 'string') offer(side.locationKey, side);
+  }
+  const keys = Object.keys(best)
+    .sort((x, y) => (num(best[y].completedAt) ?? -Infinity) - (num(best[x].completedAt) ?? -Infinity))
+    .slice(0, MAX_OTHER_LOCATIONS);
+  const { otherLocations: _drop, ...rest } = winner;
+  if (keys.length === 0) return rest;
+  return { ...rest, otherLocations: Object.fromEntries(keys.map(key => [key, best[key]])) };
 }
 
 // Per source, take the map entry from whichever input has the newer coverage.

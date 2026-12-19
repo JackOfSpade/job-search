@@ -683,18 +683,18 @@ export default [
       assert(hasResolvedRoleLock({ resolvedRoles: ['Product Manager'], resolvedRolesMeta: { derivedAt: 't', roleAudit: null } }) === true,
         'a normal non-empty resolution must read as locked');
 
-      // The duplicated sentinel in JobSearchDoneState.jsx (settingsFrozen)
+      // The duplicated sentinel in JobSearchDoneState.jsx (rolesResolved)
       // must agree exactly -- extracted as the real source line, not a
       // paraphrase, so a drift between the two copies is caught here rather
       // than shipping as a UI that disagrees with the actual lock state.
       const doneStateSrc = await fs.promises.readFile('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx', 'utf8');
-      const settingsFrozenLine = extractLine(doneStateSrc, 'const settingsFrozen = !!(resolvedRolesMeta', 'JobSearchDoneState settingsFrozen sentinel');
-      const settingsFrozenFromDoneState = new Function('resolvedRolesMeta', `${settingsFrozenLine}\nreturn settingsFrozen;`);
+      const rolesResolvedLine = extractLine(doneStateSrc, 'const rolesResolved = !!(resolvedRolesMeta', 'JobSearchDoneState rolesResolved sentinel');
+      const rolesResolvedFromDoneState = new Function('resolvedRolesMeta', `${rolesResolvedLine}\nreturn rolesResolved;`);
 
-      assert(settingsFrozenFromDoneState({ derivedAt: 't', roleAudit: null }) === true,
-        'JobSearchDoneState.jsx\'s settingsFrozen must treat a present resolvedRolesMeta as frozen, mirroring hasResolvedRoleLock');
-      assert(settingsFrozenFromDoneState(null) === false && settingsFrozenFromDoneState(undefined) === false,
-        'JobSearchDoneState.jsx\'s settingsFrozen must treat a missing resolvedRolesMeta as unfrozen, mirroring hasResolvedRoleLock');
+      assert(rolesResolvedFromDoneState({ derivedAt: 't', roleAudit: null }) === true,
+        'JobSearchDoneState.jsx\'s rolesResolved must treat a present resolvedRolesMeta as resolved, mirroring hasResolvedRoleLock');
+      assert(rolesResolvedFromDoneState(null) === false && rolesResolvedFromDoneState(undefined) === false,
+        'JobSearchDoneState.jsx\'s rolesResolved must treat a missing resolvedRolesMeta as unresolved, mirroring hasResolvedRoleLock');
 
       return { zeroTitleLockDetected: true, doneStateSentinelAgrees: true };
     },
@@ -973,17 +973,9 @@ export default [
     },
   },
   {
-    // FIX11 (unchanged behavior): once a hub's role lock is engaged
-    // (resolvedRolesMeta present), Undo must not be able to revert any of the
-    // now-frozen Search Preferences settings back to their pre-lock value -- that
-    // would desync the visible settings from the still-locked resolvedRoles/
-    // searchBriefPlan. An UNLOCKED hub must be completely unaffected: its
-    // settings remain ordinarily undo-restorable. Both directions are
-    // asserted from the same real exported merge function, on two sibling
-    // hubs in one call, so a regression that broke either direction
-    // independently is caught. Unaffected by the titleSource removal --
-    // mergeNonRestorableNodeDataFromLive still keys on resolvedRolesMeta.
-    name: 'REGRESSION FIX11: Undo cannot revert a frozen setting on a role-locked hub, but still reverts settings on an unlocked hub',
+    // Roles never freeze settings, so Undo reverts them on a hub with resolved
+    // roles too. The resolved roles themselves are run state and stay live.
+    name: 'Undo reverts settings on a hub with resolved roles and keeps the live roles',
     run: () => {
       const liveNodes = [
         {
@@ -1042,15 +1034,16 @@ export default [
       const mergedLocked = merged.find(n => n.id === 'hub-locked');
       const mergedUnlocked = merged.find(n => n.id === 'hub-unlocked');
 
-      assert(mergedLocked.data.jobPreferences === 'LIVE locked preferences text' && mergedLocked.data.searchLocation === 'LIVE location',
-        `a frozen setting on a role-locked hub must NOT be reverted by Undo, got jobPreferences=${JSON.stringify(mergedLocked.data.jobPreferences)} searchLocation=${JSON.stringify(mergedLocked.data.searchLocation)}`);
-      assert(mergedLocked.data.locked === true,
-        "the unrelated canvas Lock Node toggle ('locked') must remain undo-restorable even while the hub's role lock is engaged");
-
+      assert(mergedLocked.data.jobPreferences === 'OLD pre-lock preferences text' && mergedLocked.data.searchLocation === 'OLD pre-lock location',
+        `Undo must revert settings on a hub with resolved roles, got jobPreferences=${JSON.stringify(mergedLocked.data.jobPreferences)} searchLocation=${JSON.stringify(mergedLocked.data.searchLocation)}`);
+      assert(mergedLocked.data.resolvedRolesMeta?.derivedAt === 't' && mergedLocked.data.resolvedRoles[0] === 'Product Manager',
+        'the live resolved roles are run state and must not be undone with the settings');
       assert(mergedUnlocked.data.jobPreferences === 'OLD unlocked preferences text' && mergedUnlocked.data.searchLocation === 'OLD unlocked location',
-        'settings on an UNLOCKED hub must remain ordinarily undo-restorable -- FIX11 must not have frozen every jobhub, only role-locked ones');
+        'settings on a hub without resolved roles stay undo-restorable');
+      assert(mergedLocked.data.locked === true && mergedUnlocked.data.locked === true,
+        "the canvas Lock Node toggle must stay undo-restorable");
 
-      return { lockedFrozen: true, unlockedStillUndoable: true };
+      return { settingsUndoable: true, rolesKept: true };
     },
   },
   {

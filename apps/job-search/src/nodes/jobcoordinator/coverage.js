@@ -6,7 +6,7 @@
  */
 import { ALL_JOB_SOURCE_IDS } from '../../../../../shared/src/utils/constants.js';
 import { normalizeCompletionTimestamp } from '../../../../../shared/src/utils/completionTimestamp.js';
-import { buildSourceCoverageCommitPatch, sourcesWithoutDateProgress } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
+import { buildSourceCoverageCommitPatch, sourceReadContextKey, sourcesWithoutDateProgress } from '../../../../../shared/src/utils/jobSearchSourceCoverage.js';
 import { jobSearchDateDiagnosticPatch } from '../../../../../shared/src/utils/jobSearchDateDiagnostics.js';
 import { buildPassMemberData, passPatchToCardPatch, splitPassMemberId } from '../../../../../shared/src/utils/jobSearchPasses.js';
 
@@ -46,8 +46,14 @@ export function memberPendingCoverage(pending, snapshot, local) {
     collectionDisposition: COLLECTION_DISPOSITIONS.has(pending.collectionDisposition) ? pending.collectionDisposition : null,
     completedSourceIds,
     sourceQueryProgress,
-    locationKey: local?.locationKey || '',
-    readContextKey: local?.readContextKey || '',
+    // What the run actually searched: the frozen snapshot wins over `local`, which a resume may read
+    // from a missing or stale node copy.
+    locationKey: typeof snapshot?.rawLocation === 'string' ? snapshot.rawLocation : (local?.locationKey || ''),
+    readContextKey: snapshot && snapshot.jobPreferences != null
+      ? sourceReadContextKey(snapshot.jobPreferences)
+      : (local?.readContextKey || ''),
+    // The queries this member searched, recorded on each platform it completes.
+    queryTexts: (snapshot?.queries || []).filter(text => typeof text === 'string'),
     readKeysBySource,
     // A Skip saves the platform's unread listings as owed, as on a solo card.
     skippedSourceIds: (Array.isArray(pending.skippedSourceIds) ? pending.skippedSourceIds : [])

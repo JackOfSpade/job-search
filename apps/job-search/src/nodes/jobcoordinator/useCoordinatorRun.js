@@ -25,7 +25,7 @@ import { getCoordinatorMembers } from '../../../../../shared/src/utils/jobCoordi
 import { coordinatorRunLimits, coordinatorUnionSources, memberRunInputs } from '../../../../../shared/src/utils/jobCoordinatorPlan';
 import { createManualAiRunId, normalizeResumeProfileFingerprint, prepareMemberRun, terminalFinalizationError } from '../../../../../shared/src/utils/jobSearchRunPrep';
 import { isNodeDeletedAbort } from '../../../../../shared/src/hooks/useEpochCancellation';
-import { applySourceSkipToPendingCoverage } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
+import { applySourceSkipToPendingCoverage, sourceReadContextKey } from '../../../../../shared/src/utils/jobSearchSourceCoverage';
 import { createRunOwnershipGuard } from '../../utils/runOwnership';
 import { nextPendingWithdraws, withdrawsToSend } from '../../utils/jobSourceResolveMerge';
 import { admitCoordinatorMembers } from './admission';
@@ -619,7 +619,12 @@ export function useCoordinatorRun({
       // window, due platforms and run id replace today's (a recovery never consults the cooldown).
       let recovered = null;
       if (turn.manualAiPreSearch) {
-        recovered = resolvePreSearchRecovery(turn.manualAiPreSearch, { coordinatorId: id, memberIds: admission.members.map(member => member.memberId) });
+        recovered = resolvePreSearchRecovery(turn.manualAiPreSearch, { coordinatorId: id, memberIds: admission.members.map(member => member.memberId),
+          currentByMember: Object.fromEntries(admission.members.map(member => [member.memberId, {
+            locationText: memberRunSettings(member.data).locationText,
+            preferencesKey: sourceReadContextKey(member.data.jobPreferences),
+          }])),
+        });
         if (!recovered.ok) {
           failRun(recovered.error, priorState);
           return outcome('not-ready', { error: recovered.error });
@@ -730,6 +735,8 @@ export function useCoordinatorRun({
           : admitted.map(member => ({
             memberId: member.memberId,
             ...memberSearchWindows({ memberId: member.memberId, data: member.data, now: windowNow, sourceIds: cooldown.dueByMember[member.memberId] }),
+            locationText: memberRunSettings(member.data).locationText,
+            preferencesKey: sourceReadContextKey(member.data.jobPreferences),
           })),
       };
       const prepared = await prepareMembers(

@@ -110,27 +110,6 @@ const JOB_SEARCH_UNDOABLE_SETTING_FIELDS = [
   'locked',
 ];
 
-// Once the two-pass role resolver has locked a hub's Search Preferences,
-// JobSearchNode.jsx freezes every Search setup field (preferences, location, remote
-// residences, first-scan lookback, the two collection limits, and platforms).
-// 'locked' is a different, unrelated field: the canvas-wide "Lock Node" toggle
-// (see useCanvasContextMenu.js), which stays undo-restorable regardless of
-// role-lock state.
-const JOB_SEARCH_FROZEN_SETTING_FIELDS = new Set(
-  JOB_SEARCH_UNDOABLE_SETTING_FIELDS.filter(field => field !== 'locked'),
-);
-
-// Mirrors JobSearchNode.jsx's hasResolvedRoleLock exactly (resolvedRolesMeta
-// truthy is the one sentinel that is true iff a resolution ran, even for a
-// legitimate zero-title lock — see that function's header comment). Kept as
-// a local duplicate rather than an import: this is a shared, provider-
-// agnostic undo utility, and importing the multi-thousand-line node
-// component here would be a needless, fragile coupling for a two-line check.
-function hasResolvedRoleLock(source) {
-  return !!(source && typeof source === 'object'
-    && source.resolvedRolesMeta && typeof source.resolvedRolesMeta === 'object');
-}
-
 function hasManualAiOrQueuedRun(data) {
   return !!(data.manualAiResume
     || (Array.isArray(data.manualAiCleanupReceipts) && data.manualAiCleanupReceipts.length > 0)
@@ -416,14 +395,7 @@ function mergeNonRestorableData(nodes, byId) {
       // just visibly processing states, but a retired `sources-ready` snapshot
       // whose pending tuple must never be resurrected after Solve/Skip.
       const mergedData = { ...liveData.completeData };
-      // The settings freeze is atomic with the role lock. Once resolvedRoles,
-      // searchBriefPlan and resolvedRolesMeta are locked, the settings they
-      // were derived from are not overlaid from the undo snapshot, so the
-      // visible settings never diverge from the durable lock. 'locked' (the
-      // unrelated canvas Lock Node toggle) stays undo-restorable either way.
-      const roleLockEngaged = hasResolvedRoleLock(liveData.completeData);
       for (const field of JOB_SEARCH_UNDOABLE_SETTING_FIELDS) {
-        if (roleLockEngaged && JOB_SEARCH_FROZEN_SETTING_FIELDS.has(field)) continue;
         delete mergedData[field];
         if (Object.prototype.hasOwnProperty.call(node.data || {}, field)) {
           mergedData[field] = node.data[field];

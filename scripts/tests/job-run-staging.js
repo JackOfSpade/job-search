@@ -3625,53 +3625,38 @@ export default [
     },
   },
   {
-    name: 'SETTINGS LOCKING FREEZE: completed searches keep their search controls fixed but leave the Search Preferences editable for saved-job re-evaluation',
+    name: 'SETTINGS STAY EDITABLE: resolved roles never freeze preferences, location, depth or platforms, in either render state',
     run: async () => {
       const [search, done] = await Promise.all([
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
         fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
       ]);
-      // Empty state: settingsFrozen is derived from data (not a prop) via
-      // hasResolvedRoleLock — FIX2: keyed on resolvedRolesMeta rather than
-      // `resolvedRoles.length > 0`, since a legitimate zero-title resolution
-      // must still freeze settings (see hasResolvedRoleLock's WHY comment) —
-      // and freezes every setting permanently, alongside — but distinct
-      // from — the transient controlsLocked busy-state.
-      assert(search.includes("const resolvedRoles = Array.isArray(data.resolvedRoles) ? data.resolvedRoles : [];")
-        && search.includes('const settingsFrozen = hasResolvedRoleLock(data)')
-        && search.includes('disabled={controlsLocked || settingsFrozen}'),
-      'JobSearchNode.jsx must derive settingsFrozen from hasResolvedRoleLock(data) and disable the Search Preferences textarea once it is populated');
-      // Every other empty-state setting must also freeze, not just the brief:
-      // location/remote-residence fields, jobs/pages depth, and platform
-      // selection all take the same disabled prop.
-      assert(search.includes('disabled={controlsLocked || settingsFrozen}\n                />')
-        && search.includes('setCollectionLimits={setCollectionLimits}\n                    disabled={settingsFrozen}')
-        && search.includes('searchLocation={searchLocation}\n                    disabled={settingsFrozen}'),
-      'JobSearchNode.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Preferences');
-      // Done state keeps location, limits, and sources fixed, but deliberately
-      // leaves the preferences editable: saved-job re-evaluation regenerates roles
-      // and fit results without scraping again.
-      const donePreferencesStart = done.indexOf('<textarea');
-      const donePreferencesEnd = done.indexOf('/>', donePreferencesStart);
-      assert(done.includes('resolvedRoles = [],')
-        && done.includes('resolvedRolesMeta = null,')
-        && done.includes('const settingsFrozen = !!(resolvedRolesMeta && typeof resolvedRolesMeta === \'object\');')
-        && donePreferencesStart >= 0 && donePreferencesEnd > donePreferencesStart
-        && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
-      'JobSearchDoneState.jsx must accept resolvedRoles/resolvedRolesMeta while leaving its completed-state Search Preferences editable');
-      // The non-preferences settings remain frozen for re-scan consistency.
-      assert(done.includes('searchLocations={searchLocations}\n            setSearchLocations={setSearchLocations}\n            compact\n            disabled={settingsFrozen}')
-        && done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}')
-        && done.includes('searchLocation={searchLocation}\n            disabled={settingsFrozen}'),
-      'JobSearchDoneState.jsx must disable location, collection-limits, and platform-selection controls once settingsFrozen, not only the Search Preferences');
-      // The empty-state component must actually be the one supplying both
-      // props — otherwise the done-state freeze could silently read undefined
-      // forever regardless of what got locked. resolvedRolesMeta is the real
-      // sentinel, so its wiring matters at least as much as resolvedRoles'.
-      assert(search.includes('resolvedRoles={resolvedRoles}')
-        && search.includes('resolvedRolesMeta={data.resolvedRolesMeta || null}'),
-      'JobSearchNode.jsx must pass its own resolvedRoles and data.resolvedRolesMeta through to JobSearchDoneState');
-      return { emptyStateFrozen: true, donePreferencesEditable: true, propWired: true };
+      assert(!search.includes('settingsFrozen') && !done.includes('settingsFrozen'),
+        'no settings freeze may return to either render state');
+      // The draft state's controls follow only the transient busy lock.
+      assert(search.includes('disabled={controlsLocked}'),
+        'the draft Search Preferences and location fields still freeze while busy');
+      for (const control of ['<JobSearchLocationFields', '<JobCollectionLimitsControl', '<JobPlatformSelectionControl']) {
+        const start = done.indexOf(control);
+        const end = done.indexOf('/>', start);
+        assert(start >= 0 && end > start && !done.slice(start, end).includes('disabled='),
+          `${control} in the completed state must stay editable`);
+      }
+      // A zero-title resolution uses an explicit fallback, never a dangling label.
+      for (const source of [search, done]) {
+        assert(source.includes('? `Current roles: ${resolvedRoles.join(\', \')}`')
+          && source.includes("'No specific roles are saved, so searches are not narrowed to a role list.'"),
+        'both Search setup views must show the resolved roles or their fallback');
+      }
+      // Coordinator-run cards have no clear of their own; the Coordinator owns career data.
+      assert(search.includes("{!controlsLocked && !coordinatorOwnsCareer && (\n                    <TwoStepConfirmButton")
+        && !search.includes('Reset Roles'),
+      'only a card without a Coordinator offers Clear Career Data in the draft state');
+      // Searches start from the Job Board, so neither view carries run controls.
+      assert(!['onReanalyze', 'onRerun', 'onClearScrape', 'platformsVerifying', 'Re-scan for New Jobs'].some(text => done.includes(text))
+        && !['handleClearScrape', 'canClearScrape', 'Re-scan for New Jobs</'].some(text => search.includes(text)),
+      'no Re-scan, Re-evaluate or Clear Scrape control may return to either view');
+      return { editable: true };
     },
   },
   {
@@ -3686,16 +3671,12 @@ export default [
       ]);
       assert(!processing.includes('resumeSummary'), 'the running status panel must not show skills or years of experience');
       assert(search.includes('Search Preferences<AiWrittenMark show={preferencesAiWritten} />')
-        && search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}')
         && search.includes('maxLength={4000}')
         && search.includes('const cleanupRetirementPending = hasPendingManualAiRetirement(data);')
         && search.includes('const baseControlsLocked = !!data.locked || !!data.queuedModuleRun || cleanupRetirementPending;')
         && search.includes('const controlsLocked = baseControlsLocked || manualAiRecoveryAdmissionLocked;')
         && search.includes('const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;')
-        // Location controls carry the PERMANENT settingsFrozen freeze in
-        // addition to the transient controlsLocked busy-state (see
-        // the SETTINGS LOCKING FREEZE test above for the full inventory).
-        && search.includes('disabled={controlsLocked || settingsFrozen}\n                />')
+        && search.includes('disabled={controlsLocked}\n                />')
         && search.includes('locked={errorControlsLocked}'),
       'the merged empty-state Search Preferences control must be named, mark AI-written text, explain what AI derives from it, describe its help, and disable every editable setting while locked, queued, finishing cancellation cleanup, or awaiting a saved manual-AI recovery decision without hiding the cleanup retry action');
       assert(locations.includes('disabled = false')
@@ -3706,18 +3687,9 @@ export default [
         && done.includes("jobsLabel(count, 'new job', 'new jobs')")
         && done.includes('ready to score')
         && done.includes('maxLength={4000}')
-        && done.includes('const [setupOpen, setSetupOpen] = useState(() => !settingsFrozen);')
+        && done.includes('const [setupOpen, setSetupOpen] = useState(() => !rolesResolved);')
         && done.includes('open={setupOpen}'),
       'completed result labels must pluralize every job count and retain a labeled, 4,000-character editable Search Preferences inside an initially closed setup disclosure');
-
-      // A zero-title role resolution is still a real frozen plan. Both draft
-      // and completed views must therefore use an explicit fallback rather
-      // than printing the dangling label `Locked roles:` with no value.
-      assert(search.includes("resolvedRoles.length > 0\n                        ? `Locked roles: ${resolvedRoles.join(', ')}`\n                        : 'No specific roles were saved, so searches are not narrowed to a role list.'")
-        && done.includes("resolvedRoles.length > 0\n                  ? `Current roles: ${resolvedRoles.join(', ')}`\n                  : 'No specific roles are saved, so searches are not narrowed to a role list.'")
-        && !search.includes('Locked roles: {resolvedRoles.join')
-        && !done.includes('Locked roles: {resolvedRoles.join'),
-      'a zero-role plan must show its explicit fallback in draft and completed Search setup, never a dangling roles label');
 
       const normalProcessing = processing.slice(processing.indexOf('<div className="flex flex-col items-center gap-2 px-4 py-4">'));
       const normalAtomicLiveRegions = normalProcessing.match(/role="status" aria-live="polite" aria-atomic="true"/g) || [];
@@ -3754,158 +3726,6 @@ export default [
         && !search.includes(jobPreferencesLabel) && !done.includes(jobPreferencesLabel),
       'errors must announce themselves, and the merged input box must be visibly named Search Preferences, with its AI-written mark, in both input components, with none of the old Search Preferences, Target role or Job Preferences labels surviving');
       return { labels: true, locked: true, counts: true, status: true };
-    },
-  },
-  {
-    // Per-control, not blanket: the SETTINGS LOCKING FREEZE test above already
-    // asserts every control with combined `&&` expressions, but a combined
-    // assertion still passes if the STRING for one control silently drops
-    // out as long as the others remain — the boolean result of `a && b && c`
-    // only tells you SOMETHING failed, not which `disabled` prop went
-    // missing. This test asserts each of the 6 inventoried settings with its
-    // OWN assert() call (one control missing its freeze fails exactly one
-    // assertion, identifying itself by message) across both render states.
-    // Settings 2/3 (location + remote residences) and 4/5 (jobs/platform +
-    // pages/search) share ONE component instance each — that component
-    // takes a single `disabled` prop, so one assertion legitimately covers
-    // two inventory settings; this is the component's own shape, not a test
-    // shortcut, and the comment on each assertion says so explicitly.
-    name: 'SETTINGS FREEZE per-control: each of the 6 inventoried settings is individually asserted disabled under settingsFrozen, in both JobSearchNode.jsx and JobSearchDoneState.jsx',
-    run: async () => {
-      const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
-      ]);
-
-      // JobSearchNode.jsx (empty/draft render) — settingsFrozen combines with
-      // the transient controlsLocked on every control this component itself
-      // renders (JobCollectionLimitsControl/JobPlatformSelectionControl are
-      // hidden outright, not merely disabled, while controlsLocked — see the
-      // `!controlsLocked &&` guards below — so their own disabled prop only
-      // ever needs settingsFrozen).
-      assert(search.includes('aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}'
-        + '\n                    // settingsFrozen is PERMANENT (roles locked on the first run,\n                    // taking every setting below with them) — distinct from\n                    // controlsLocked\'s transient "busy right now". Reusing the\n                    // same disabled styling here is deliberate: it reads as\n                    // intentionally locked, not merely temporarily busy.\n                    disabled={controlsLocked || settingsFrozen}'),
-      '[setting 1/6 — Search Preferences] JobSearchNode.jsx textarea must disable on controlsLocked || settingsFrozen');
-      assert(search.includes('searchLocations={searchLocations}\n                  setSearchLocations={setSearchLocations}\n                  disabled={controlsLocked || settingsFrozen}'),
-      '[settings 2+3/6 — Search locations, one <JobSearchLocationFields> instance] JobSearchNode.jsx must disable it on controlsLocked || settingsFrozen');
-      assert(search.includes('setCollectionLimits={setCollectionLimits}\n                    disabled={settingsFrozen}'),
-      '[settings 4+5/6 — Jobs/platform + Browser pages/search, one <JobCollectionLimitsControl> instance] JobSearchNode.jsx must disable it on settingsFrozen');
-      assert(search.includes('searchLocation={searchLocation}\n                    disabled={settingsFrozen}\n                  />\n                )}'),
-      '[setting 6/6 — Job platforms] JobSearchNode.jsx <JobPlatformSelectionControl> must disable on settingsFrozen');
-
-      // JobSearchDoneState.jsx (the re-run screen) keeps the saved preferences
-      // editable; only the remaining search controls freeze.
-      const donePreferencesStart = done.indexOf('<textarea');
-      const donePreferencesEnd = done.indexOf('/>', donePreferencesStart);
-      assert(donePreferencesStart >= 0 && donePreferencesEnd > donePreferencesStart
-        && !done.slice(donePreferencesStart, donePreferencesEnd).includes('disabled='),
-      '[setting 1/6 — Search Preferences] JobSearchDoneState.jsx textarea stays editable for saved-job re-evaluation');
-      assert(done.includes('searchLocations={searchLocations}\n            setSearchLocations={setSearchLocations}\n            compact\n            disabled={settingsFrozen}'),
-      '[settings 2+3/6 — Search locations, one <JobSearchLocationFields> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
-      assert(done.includes('setCollectionLimits={setCollectionLimits}\n            disabled={settingsFrozen}'),
-      '[settings 4+5/6 — Jobs/platform + Browser pages/search, one <JobCollectionLimitsControl> instance] JobSearchDoneState.jsx must disable it on settingsFrozen');
-      const donePlatformControlStart = done.indexOf('<JobPlatformSelectionControl');
-      const donePlatformControlEnd = done.indexOf('/>', donePlatformControlStart);
-      assert(donePlatformControlStart >= 0
-        && donePlatformControlEnd > donePlatformControlStart
-        && done.slice(donePlatformControlStart, donePlatformControlEnd).includes('disabled={settingsFrozen}'),
-      '[setting 6/6 — Job platforms] JobSearchDoneState.jsx <JobPlatformSelectionControl> must disable on settingsFrozen');
-
-      return { perControlAsserted: 8, donePreferencesEditable: true };
-    },
-  },
-  {
-    // The freeze must be PERMANENT (survives a queued run finishing, a hub
-    // unlocking, cleanup completing) until a full reset — so settingsFrozen
-    // must never be folded into controlsLocked/errorControlsLocked, whose
-    // whole purpose is to clear on their own. Asserting the exact
-    // right-hand-side EXPRESSION text (not just that both names appear
-    // somewhere in the file) catches a future refactor like
-    // `const settingsFrozen = hasResolvedRoleLock(data) || controlsLocked;`
-    // or `const controlsLocked = ... || settingsFrozen;`, either of which
-    // would silently let a transient unlock reopen permanently-frozen
-    // settings, or permanently lock the transient controls.
-    name: 'SETTINGS FREEZE remains separate from transient locks: settingsFrozen derives only from hasResolvedRoleLock(data), while controls add only durable recovery admission',
-    run: async () => {
-      const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
-      ]);
-      // JobSearchNode.jsx: the three lock/freeze definitions, verbatim. None
-      // of the three right-hand sides mentions either of the other two names.
-      assert(search.includes('const baseControlsLocked = !!data.locked || !!data.queuedModuleRun || cleanupRetirementPending;')
-        && search.includes('const controlsLocked = baseControlsLocked || manualAiRecoveryAdmissionLocked;'),
-      'controlsLocked must compose only the ordinary transient lock with the deliberate manual-AI-recovery admission lock — never settingsFrozen or resolvedRoles');
-      assert(search.includes('const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;'),
-      'errorControlsLocked must add only the deliberate manual-AI-recovery admission lock — never settingsFrozen, resolvedRoles, or cleanupRetirementPending');
-      // FIX2: settingsFrozen is keyed on hasResolvedRoleLock(data) — i.e.
-      // resolvedRolesMeta presence — not `resolvedRoles.length > 0` (which
-      // cannot distinguish "never locked" from "locked with zero titles").
-      assert(search.includes('const settingsFrozen = hasResolvedRoleLock(data)'),
-      'settingsFrozen must derive only from hasResolvedRoleLock(data) — not controlsLocked, errorControlsLocked, data.locked, or data.queuedModuleRun');
-      // JobSearchDoneState.jsx receives `locked` as an independent prop
-      // (the caller's controlsLocked, renamed at the boundary) and computes
-      // settingsFrozen from its OWN resolvedRolesMeta prop, never from
-      // `locked` — mirroring JobSearchNode.jsx's own hasResolvedRoleLock
-      // sentinel rather than `resolvedRoles.length > 0`.
-      assert(done.includes('const settingsFrozen = !!(resolvedRolesMeta && typeof resolvedRolesMeta === \'object\');'),
-      'JobSearchDoneState.jsx settingsFrozen must derive only from its resolvedRolesMeta prop — not the locked prop or resolvedRoles.length');
-      return { separateExpressions: true };
-    },
-  },
-  {
-    // The three actions that stay reachable through a permanently-frozen hub
-    // (re-run with the same locked settings, re-evaluate saved jobs against
-    // the same locked preferences, or clear career data) must never themselves be
-    // disabled by
-    // settingsFrozen — only the SETTINGS should freeze, not the ability to
-    // act on them or escape the freeze. Each assertion below is scoped to that
-    // one button's own JSX so
-    // a stray `disabled={settingsFrozen}` landing on the wrong button is
-    // still caught even though the surrounding file also legitimately
-    // contains that exact substring elsewhere (on the settings it SHOULD
-    // gate).
-    name: 'SETTINGS FREEZE ACTIONS STAY LIVE: Clear career data is never disabled by settingsFrozen, in either render state',
-    run: async () => {
-      const [search, done] = await Promise.all([
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/JobSearchNode.jsx'), 'utf8'),
-        fs.promises.readFile(path.resolve('apps/job-search/src/nodes/jobsearch/JobSearchDoneState.jsx'), 'utf8'),
-      ]);
-
-      // JobSearchDoneState.jsx (the re-run screen — the one that matters
-      // most, since this is where a user would actually try to re-run).
-      assert(!done.includes('onClick={onReanalyze}') && !done.includes('onClick={onRerun}')
-        && !done.includes('onReanalyze') && !done.includes('onRerun') && !done.includes('onClearScrape')
-        && !done.includes('platformsVerifying') && !done.includes('Re-scan for New Jobs'),
-      'JobSearchDoneState.jsx has no Re-scan / Re-evaluate / Clear Scrape controls or props any more (searches start from the Job Board)');
-      // The clears are two-step confirm buttons: bound the self-closing element.
-      const twoStep = (source, anchor) => {
-        const anchorIdx = source.indexOf(anchor);
-        assert(anchorIdx !== -1, `anchor not found in source: ${anchor}`);
-        const openIdx = source.lastIndexOf('<TwoStepConfirmButton', anchorIdx);
-        const closeIdx = source.indexOf('/>', anchorIdx);
-        assert(openIdx !== -1 && closeIdx !== -1, `could not bound a <TwoStepConfirmButton /> element around anchor: ${anchor}`);
-        return source.slice(openIdx, closeIdx + 2);
-      };
-      const doneClearButton = twoStep(done, 'onConfirm={onClearCareerFiles}');
-      assert(!doneClearButton.includes('disabled'),
-      'JobSearchDoneState.jsx Clear career data button must carry no disabled prop at all (settingsFrozen or otherwise)');
-
-      // JobSearchNode.jsx (career files retained, pre-first-run empty state)
-      // — these two actions are gated on VISIBILITY (`!controlsLocked &&`
-      // wrapping the whole <button>), never on a `disabled` prop, so the
-      // relevant assertion is on the enclosing conditional, not the button
-      // element itself; the button() helper above still proves no `disabled`
-      // prop of any kind was added to the element.
-      assert(!search.includes('handleClearScrape') && !search.includes('canClearScrape') && !search.includes('Re-scan for New Jobs</'),
-      'JobSearchNode.jsx has no Clear Scrape handler and no empty-state Re-scan / Run Search button');
-      const searchClearButton = twoStep(search, 'onConfirm={handleClearCareerFiles}');
-      assert(!searchClearButton.includes('disabled'),
-      'JobSearchNode.jsx Clear career data button must carry no disabled prop at all (settingsFrozen or otherwise) — it is gated purely by conditional rendering');
-      assert(search.includes("{!controlsLocked && (\n                    <TwoStepConfirmButton"),
-      'JobSearchNode.jsx Clear career data button must be gated on !controlsLocked (not settingsFrozen) via conditional rendering, not a disabled prop');
-
-      return { actionsStayLive: true };
     },
   },
   {

@@ -1,6 +1,7 @@
 import { assert } from './testHelpers.js';
 import { w4Jobs } from '../test-dependencies.js';
 import { sanitizeJobSearchSourceWindows } from '../../shared/electron/ipc/jobRunStaging.js';
+import { narrowKnownQueryWindows } from '../../apps/job-search/electron/ipc/jobs/collection.js';
 
 const {
   buildJobTasks,
@@ -313,6 +314,47 @@ export default [
         `detail must be clipped to 240 chars, got ${sanitized[1].detail.length}`);
       assert(sanitizeWalkGuards(Array.from({ length: 25 }, () => guard), 20).length === 20,
         'walk guard arrays must be capped at 20');
+    },
+  },
+  {
+    name: 'job search source windows: a known query walks its own narrower window, a new query the source window, never wider',
+    run: () => {
+      const runStart = NOW_MS - 30 * DAY;
+      const runWindow = windowFor(runStart, 31);
+      const known = narrowKnownQueryWindows({
+        ziprecruiter: [{ query: '  Data   ANALYST ', window: windowFor(NOW_MS - 3 * DAY, 4) }],
+        'bad id!': [{ query: 'x', window: windowFor(NOW_MS - 3 * DAY, 4) }],
+        glassdoor: [{ query: 'data analyst', window: windowFor(runStart - 5 * DAY, 36) }, { query: 42, window: windowFor(NOW_MS - DAY, 2) }, { query: 'junk', window: 'nope' }],
+      }, runWindow, NOW);
+      assert(Object.keys(known).join(',') === 'ziprecruiter', 'only sane platforms with in-window entries survive sanitizing');
+      const ownDays = known.ziprecruiter.get('data analyst').providerLookbackDays;
+      assert(ownDays >= 3 && ownDays <= 5, `the known window is its own few days, got ${ownDays}`);
+
+      const sourceOptions = {
+        collectionStartTimestamp: runStart,
+        maxAgeDaysBySource: { ziprecruiter: 30 },
+        collectionStartTimestampBySource: { ziprecruiter: runStart },
+        knownQueryWindowsBySource: known,
+      };
+      const tasks = buildJobTasks(['data analyst', 'new role'], 30, sourceOptions, '', null, '').filter(task => task.sourceId === 'ziprecruiter');
+      const byQuery = Object.fromEntries(tasks.map(task => [task.query, task]));
+      assert(byQuery['data analyst'].options.maxAgeDays === ownDays, 'the known query stops by its own age window');
+      assert(new URL(byQuery['data analyst'].url).searchParams.get('days') === String(ownDays), 'the known query asks the board for its own lookback');
+      assert(byQuery['data analyst'].options.collectionStartTimestamp === NOW_MS - 3 * DAY, 'the known query uses its own page-stop boundary');
+      assert(byQuery['new role'].options.maxAgeDays === 30, 'a new query keeps the source window');
+      assert(new URL(byQuery['new role'].url).searchParams.get('days') === '30', 'a new query asks for the source lookback');
+      assert(byQuery['new role'].options.collectionStartTimestamp === runStart, 'a new query keeps the source boundary');
+
+      // A known window wider than a (gap-lowered) source walk never widens it.
+      const wide = narrowKnownQueryWindows({ ziprecruiter: [{ query: 'data analyst', window: windowFor(NOW_MS - 20 * DAY, 21) }] }, runWindow, NOW);
+      const [narrow] = buildJobTasks(['data analyst'], 30, {
+        collectionStartTimestamp: runStart,
+        maxAgeDaysBySource: { ziprecruiter: 3 },
+        collectionStartTimestampBySource: { ziprecruiter: NOW_MS - 3 * DAY },
+        knownQueryWindowsBySource: wide,
+      }, '', null, '').filter(task => task.sourceId === 'ziprecruiter');
+      assert(narrow.options.maxAgeDays === 3, 'a wider known window never widens the walk');
+      assert(narrow.options.collectionStartTimestamp === NOW_MS - 3 * DAY, 'a wider known window never moves the boundary back');
     },
   },
 ];

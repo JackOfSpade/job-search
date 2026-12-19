@@ -41,7 +41,7 @@ import {
   frozenResumeMembers,
   isOwnIncompleteOffer,
 } from '../../apps/job-search/src/nodes/jobcoordinator/recovery.js';
-import { buildPreSearchMarker, countMemberCards, markerHasCardMember, notePendingStep, settlePendingStep } from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
+import { buildPreSearchMarker, countMemberCards, markerHasCardMember, notePendingStep, resolvePreSearchRecovery, settlePendingStep } from '../../apps/job-search/src/nodes/jobcoordinator/preSearchMarker.js';
 import { planMemberCooldowns } from '../../apps/job-search/src/nodes/jobcoordinator/cooldown.js';
 import {
   buildSourceCoverageCommitPatch,
@@ -1489,6 +1489,85 @@ export default [
       };
       assert.deepEqual(changedPreferencesMemberIds(members, lookup), []);
       assert.deepEqual(frozenResumeMembers({ members }, null), members);
+    },
+  },
+  {
+    name: 'edited settings: a new query widens its platform and the payload lists the already-searched queries',
+    async run() {
+      const now = new Date('2026-12-05T12:00:00Z');
+      const t = Date.parse('2026-12-04T12:00:00Z');
+      const entry = { coverageStartedAt: t, completedAt: t, runId: null, locationKey: 'Toronto, Ontario, Canada', queryKeys: ['x'] };
+      const data = memberData({ sourceCoverage: { linkedin: entry, indeed: { ...entry, queryKeys: ['x', 'y'] } } });
+      const prep = { jobPreferences: 'data roles', plan: null, flatQueries: ['X', 'Y'], canonicalLocation: 'Toronto, ON', canonicalCountry: 'Canada' };
+      const { snapshot, local, carry } = buildMemberSnapshot({ memberId: 'm1', data, careerSnapshotId: A, prep, now });
+      // linkedin never searched 'Y': first-scan lookback; indeed knows both: bookmark window.
+      const dayStart = new Date(new Date(t).setHours(0, 0, 0, 0)).getTime();
+      assert.equal(snapshot.sourceSearchWindows.indeed.startTimestamp, dayStart);
+      assert.ok(snapshot.sourceSearchWindows.linkedin.startTimestamp < dayStart);
+      assert.equal(snapshot.sourceSearchWindows.linkedin.anchorSource, 'initial-lookback');
+      assert.deepEqual(local.knownQueryWindows.linkedin.queries, ['X']);
+      assert.equal(local.knownQueryWindows.linkedin.window.startTimestamp, dayStart);
+      assert.equal(local.knownQueryWindows.indeed, undefined);
+      const payload = buildCoordinatorSearchPayload({
+        coordinatorId: 'c1', canvasFilePath: '/c.json', manualAiRunId: 'r', identity: { careerSnapshotId: A, profileFingerprint: FP },
+        operationAuthority: {}, snapshots: [snapshot], carryOvers: [carry],
+      });
+      assert.deepEqual(payload.sourceKnownQueryWindows.linkedin.map(item => item.query), ['X']);
+      assert.equal(payload.sourceKnownQueryWindows.linkedin[0].window.startTimestamp, dayStart);
+      assert.equal(payload.sourceKnownQueryWindows.indeed, undefined);
+
+      // The commit records the queries the member searched.
+      const pending = { runId: 'r1', collectionStartedAt: t, collectionCompletedAt: t, completedSourceIds: ['linkedin'], sourceQueryProgress: {} };
+      const slice = memberPendingCoverage(pending, snapshot, local);
+      assert.deepEqual(slice.queryTexts, ['X', 'Y']);
+      const patch = buildSourceCoverageCommitPatch(data, slice, 'm1');
+      assert.deepEqual(patch.sourceCoverage.linkedin.queryKeys, ['x', 'y']);
+    },
+  },
+  {
+    name: 'resume commit: the frozen snapshot, not a missing or stale local, names the location and preferences searched',
+    async run() {
+      const t = 1781103600000;
+      const snapshot = { memberId: 'm1', enabledSourceIds: ['linkedin'], queries: ['X'], rawLocation: 'Austin, TX', jobPreferences: 'remote only' };
+      const pending = { runId: 'r1', collectionStartedAt: t, collectionCompletedAt: t, completedSourceIds: ['linkedin'], sourceQueryProgress: {} };
+      const stale = { memberId: 'm1', locationKey: 'Toronto', readContextKey: sourceReadContextKey('old prefs') };
+      for (const local of [null, stale]) {
+        const slice = memberPendingCoverage(pending, snapshot, local);
+        assert.equal(slice.locationKey, 'Austin, TX');
+        assert.equal(slice.readContextKey, sourceReadContextKey('remote only'));
+      }
+      const legacy = memberPendingCoverage(pending, { memberId: 'm1', enabledSourceIds: ['linkedin'] }, stale);
+      assert.equal(legacy.locationKey, 'Toronto', 'a snapshot without the fields falls back to local');
+      assert.equal(legacy.readContextKey, stale.readContextKey);
+      const edited = { enabledSourceIds: ['linkedin'], preferredLocation: 'Berlin', canonicalLocation: 'Berlin' };
+      const emptyKey = buildSourceCoverageCommitPatch(edited, { ...slice0(pending), locationKey: '', knownSourceIds: ['linkedin'] }, 'm1');
+      assert.equal(emptyKey.sourceCoverage.linkedin.locationKey, undefined, 'an empty provided key never becomes the edited card location');
+      function slice0(p) { return { ...p, readContextKey: '' }; }
+    },
+  },
+  {
+    name: 'pre-search recovery: refused after a location or preferences edit, allowed when unchanged or unfrozen',
+    async run() {
+      const data = { enabledSourceIds: ['linkedin'], preferredLocation: 'Austin, TX', canonicalLocation: 'Austin, TX' };
+      const frozen = memberId => ({
+        memberId, ...memberSearchWindows({ memberId, data, now: new Date('2026-06-10T15:00:00Z'), sourceIds: ['linkedin'] }),
+        locationText: 'Austin, TX', preferencesKey: sourceReadContextKey('remote'),
+      });
+      const open = marker => notePendingStep(marker, { runId: 'r', memberId: 'card#ca', task: 't', stepKey: 's' });
+      const marker = open(buildPreSearchMarker({ coordinatorId: 'co', runId: 'r', startedAt: 1781103600000, profileFingerprint: FP, members: [frozen('card#ca')] }));
+      assert.equal(marker.members['card#ca'].locationText, 'Austin, TX');
+      assert.equal(marker.members['card#ca'].preferencesKey, sourceReadContextKey('remote'));
+      const same = { 'card#ca': { locationText: 'Austin, TX', preferencesKey: sourceReadContextKey('remote') } };
+      assert.equal(resolvePreSearchRecovery(marker, { coordinatorId: 'co', memberIds: ['card#ca'], currentByMember: same }).ok, true);
+      const moved = resolvePreSearchRecovery(marker, { coordinatorId: 'co', memberIds: ['card#ca'], currentByMember: { 'card#ca': { ...same['card#ca'], locationText: 'Berlin' } } });
+      assert.equal(moved.ok, false);
+      assert.equal(moved.error, 'The location or Search Preferences changed since this step was saved. Discard it before starting a new search.');
+      const prefs = resolvePreSearchRecovery(marker, { coordinatorId: 'co', memberIds: ['card#ca'], currentByMember: { 'card#ca': { ...same['card#ca'], preferencesKey: sourceReadContextKey('onsite') } } });
+      assert.equal(prefs.ok, false);
+      const { locationText: _l, preferencesKey: _p, ...old } = frozen('card#ca');
+      const legacy = open(buildPreSearchMarker({ coordinatorId: 'co', runId: 'r', startedAt: 1781103600000, profileFingerprint: FP, members: [old] }));
+      assert.equal('locationText' in legacy.members['card#ca'], false);
+      assert.equal(resolvePreSearchRecovery(legacy, { coordinatorId: 'co', memberIds: ['card#ca'], currentByMember: { 'card#ca': { locationText: 'Berlin', preferencesKey: 'x' } } }).ok, true);
     },
   },
 ];

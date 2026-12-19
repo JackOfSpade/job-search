@@ -8,6 +8,8 @@ import { sanitizeJobRunCollectionDiagnostics } from '../../shared/electron/ipc/j
 import { sanitizeJobSearchDateDiagnostics } from '../../shared/src/utils/jobSearchDateDiagnostics.js';
 import { normalizeSourceQueryProgress } from '../../shared/src/utils/jobSearchSourceCoverage.js';
 import fs from 'node:fs';
+import nodeAssert from 'node:assert/strict';
+import { getSearchLocation, locationToLegacyText } from '../../shared/src/utils/jobSearchLocations.js';
 import { didDetailBlockReprobeRecover, partitionAlreadyReadJobs, selectManualSourcePageJobs, withoutAlreadyReadJobs } from '../../apps/job-search/electron/ipc/browser/manualScraper.js';
 import { filterJobsByAge, filterJobsByPostedSince } from '../../shared/electron/ipc/jobDateFilter.js';
 import { assessSourceHealth } from '../../shared/electron/ipc/jobSourceHealth.js';
@@ -23,6 +25,7 @@ import {
 import {
   buildCollectionEvidenceCommitPatch,
   buildSourceCoverageCommitPatch,
+  coolingCareerSnapshotIds,
   coverageSourceIdsForLocation,
   formatCatchUpText,
   JOB_SOURCE_RESCRAPE_INTERVAL_MS,
@@ -31,6 +34,7 @@ import {
   normalizeSourceCoverage,
   partitionSourcesByRescrapeAge,
   resolveJobSearchSourceWindows,
+  resolveSourceQueryKnowledge,
   serializeJobSearchWindow,
   applyResolvedListingsToPendingCoverage,
   applySourceSkipToPendingCoverage,
@@ -54,6 +58,48 @@ const expectedWindow = (anchorTimestamp, anchorSource, now, initialLookbackDays)
 );
 
 export default [
+  {
+    name: 'Job Search source coverage: the cooling career snapshot and the catching-up check read the current location bookmark kept in otherLocations',
+    run: () => {
+      const HOUR = 60 * 60 * 1000;
+      const T = Date.UTC(2026, 5, 1, 0, 0, 0);
+      const current = 'a'.repeat(64);
+      const searchedWith = 'b'.repeat(64);
+      const other = 'c'.repeat(64);
+      const place = text => ({ searchLocation: { kind: 'place', text }, preferredLocation: text });
+      const vancouver = locationToLegacyText(getSearchLocation(place('Vancouver, BC')));
+      const toronto = locationToLegacyText(getSearchLocation(place('Toronto, ON')));
+
+      const coolingData = {
+        ...place('Vancouver, BC'),
+        careerSnapshotId: current,
+        sourceCoverage: {
+          google: {
+            coverageStartedAt: T + 10 * HOUR, completedAt: T + 11 * HOUR, runId: 'toronto-run', locationKey: toronto,
+            careerSnapshotId: other,
+            otherLocations: { [vancouver]: { coverageStartedAt: T + 2 * HOUR, completedAt: T + 3 * HOUR, runId: 'van-run', careerSnapshotId: searchedWith } },
+          },
+        },
+      };
+      const cooling = coolingCareerSnapshotIds(coolingData, ['google'], T + 12 * HOUR);
+      assert(cooling.length === 1 && cooling[0] === searchedWith, `the snapshot Vancouver was searched with is named, not Toronto's (got ${JSON.stringify(cooling)})`);
+
+      const newest = T + 36 * HOUR;
+      const behindData = {
+        ...place('Vancouver, BC'),
+        sourceCoverage: {
+          indeed: { coverageStartedAt: newest, completedAt: newest, runId: 'van-new', locationKey: vancouver },
+          google: {
+            coverageStartedAt: T + 20 * HOUR, completedAt: T + 21 * HOUR, runId: 'toronto-run', locationKey: toronto,
+            otherLocations: { [vancouver]: { coverageStartedAt: T, completedAt: T, runId: 'van-old' } },
+          },
+        },
+      };
+      const behind = sourcesBehindLatest(behindData, 'node-1', ['google', 'indeed']);
+      assert(behind.length === 1 && behind[0].sourceId === 'google' && behind[0].coverageStartedAt === T,
+        `google is catching up on Vancouver's own completedAt (got ${JSON.stringify(behind)})`);
+    },
+  },
   {
     name: 'Job Search source coverage gives every platform the hub window when only hub history exists',
     run: () => {
@@ -112,17 +158,17 @@ export default [
 
       assert(alphaAnchor.timestamp === sourceCoverageAt && alphaAnchor.source === 'source-coverage',
         'a platform bookmark wins over the hub anchor and is labelled as source coverage');
-      assert(betaAnchor.timestamp === hubCoverageAt && betaAnchor.source === 'last-coverage-start',
-        'a platform without a bookmark falls back to the hub anchor');
+      assert(betaAnchor.timestamp === null && betaAnchor.source === 'initial-lookback',
+        'a platform without a bookmark, on a card whose other platforms have one, scans from the first-scan lookback');
       assert(result.sourceWindows.alpha.startTimestamp === localDate(2026, 10, 8).getTime(),
         'the booked platform starts at its own coverage date');
-      assert(result.sourceWindows.beta.startTimestamp === localDate(2026, 10, 5).getTime(),
-        'the unbooked platform still starts at the hub coverage date');
+      assert(result.sourceWindows.beta.startTimestamp === localDate(2026, 10, 6).getTime(),
+        'the unbooked platform starts at the first-scan lookback');
       assert(result.sourceWindows.alpha.startTimestamp > result.sourceWindows.beta.startTimestamp,
         'the newer bookmark produces a strictly later start');
       assert(JSON.stringify(result.runWindow) === JSON.stringify(result.sourceWindows.beta),
         'the run window is the earliest-starting (broadest) platform window');
-      assert(result.runAnchor.timestamp === hubCoverageAt && result.runAnchor.source === 'last-coverage-start',
+      assert(result.runAnchor.timestamp === null && result.runAnchor.source === 'initial-lookback',
         'the run anchor comes from the broadest platform window');
       assert(Object.values(result.sourceWindows)
         .every(window => window.startTimestamp >= result.runWindow.startTimestamp),
@@ -162,18 +208,15 @@ export default [
         completedAt: collectionCompletedAt,
         runId: 'run-2',
       }), 'a completed platform advances to this run start and completion');
-      assert(JSON.stringify(coverage.unfinished) === JSON.stringify({
-        coverageStartedAt: hubCoverageAt,
-        completedAt: hubCompletedAt,
-        runId: null,
-      }), 'a known but unfinished platform is seeded with the pre-commit hub bookmark');
+      assert(!('unfinished' in coverage),
+        'a known but unfinished platform is not seeded from the hub date when other platforms already have bookmarks');
       assert(JSON.stringify(coverage.existing) === JSON.stringify({
         coverageStartedAt: existingStart,
         completedAt: existingCompleted,
         runId: 'older-run',
       }), 'an existing platform bookmark is not reseeded from hub history');
-      assert(Object.keys(coverage).length === 3,
-        'the patch contains exactly the known and completed platforms');
+      assert(Object.keys(coverage).length === 2,
+        'the patch contains exactly the existing and completed platforms');
       assert(Object.keys(data.sourceCoverage).length === 1 && !('unfinished' in data.sourceCoverage),
         'the original sourceCoverage map is never mutated');
 
@@ -222,10 +265,8 @@ export default [
         'an older run can never move an existing bookmark backward');
       assert(coverage.alpha.runId === 'new-run',
         'the completing run is still recorded when the bookmark dates stay put');
-      assert(coverage.beta.coverageStartedAt === localDate(2026, 10, 1, 9).getTime()
-        && coverage.beta.completedAt === localDate(2026, 10, 2, 9).getTime()
-        && coverage.beta.runId === null,
-      'an unfinished known platform keeps the pre-commit hub anchor');
+      assert(!('beta' in coverage),
+        'an unfinished known platform is not seeded from the hub anchor once the card has bookmarks');
       assert(coverage.gamma.coverageStartedAt === start && coverage.gamma.completedAt === completed,
         'a completed platform without a prior bookmark starts at this run');
 
@@ -334,8 +375,7 @@ export default [
       const behind = sourcesBehindLatest(data, nodeId, ['a', 'b', 'c']);
       assert(JSON.stringify(behind) === JSON.stringify([
         { sourceId: 'a', coverageStartedAt: sourceAAt },
-        { sourceId: 'c', coverageStartedAt: hubCompletedAt },
-      ]), 'platforms older than the newest bookmark are listed oldest first, including hub fallbacks');
+      ]), 'platforms older than the newest bookmark are listed; one never searched is not behind but new');
       assert(JSON.stringify(sourcesBehindLatest(data, nodeId, ['b', 'b', 'a']))
         === JSON.stringify([{ sourceId: 'a', coverageStartedAt: sourceAAt }]),
       'duplicate ids collapse and a single lagging platform is still reported');
@@ -470,7 +510,7 @@ export default [
         ['alpha', 'beta'],
         nowDate,
       );
-      assert(JSON.stringify(hubOnly) === JSON.stringify({ due: ['alpha', 'beta'], fresh: [], careerChanged: [], catchingUp: [] }),
+      assert(JSON.stringify(hubOnly) === JSON.stringify({ due: ['alpha', 'beta'], fresh: [], careerChanged: [], catchingUp: [], editedSettings: [] }),
         'a fresh hub lastCompletedRunAt alone never makes a platform fresh');
 
       assert(JSON.stringify(partitionSourcesByRescrapeAge(data, ids, nowMs)) === JSON.stringify(partition),
@@ -483,10 +523,10 @@ export default [
         ['freshPlatform'],
         freshCompletedAt + JOB_SOURCE_RESCRAPE_INTERVAL_MS,
       );
-      assert(JSON.stringify(atEligibility) === JSON.stringify({ due: ['freshPlatform'], fresh: [], careerChanged: [], catchingUp: [] }),
+      assert(JSON.stringify(atEligibility) === JSON.stringify({ due: ['freshPlatform'], fresh: [], careerChanged: [], catchingUp: [], editedSettings: [] }),
         'the platform is due again at its next eligible time');
-      assert(JSON.stringify(partitionSourcesByRescrapeAge(null, ['alpha'], nowDate)) === JSON.stringify({ due: ['alpha'], fresh: [], careerChanged: [], catchingUp: [] })
-        && JSON.stringify(partitionSourcesByRescrapeAge({}, [], nowDate)) === JSON.stringify({ due: [], fresh: [], careerChanged: [], catchingUp: [] }),
+      assert(JSON.stringify(partitionSourcesByRescrapeAge(null, ['alpha'], nowDate)) === JSON.stringify({ due: ['alpha'], fresh: [], careerChanged: [], catchingUp: [], editedSettings: [] })
+        && JSON.stringify(partitionSourcesByRescrapeAge({}, [], nowDate)) === JSON.stringify({ due: [], fresh: [], careerChanged: [], catchingUp: [], editedSettings: [] }),
       'missing data or an empty selection partitions without throwing');
       return { freshCounted: partition.fresh.length, dueCounted: partition.due.length };
     },
@@ -1116,6 +1156,33 @@ export default [
     },
   },
   {
+    name: 'A commit for one location never advances another location\'s bookmark, even when the card moved mid-run',
+    run() {
+      const T = 1_780_000_000_000;
+      const DAY_MS_FOR_TEST = 24 * 60 * 60 * 1000;
+      const card = {
+        searchLocation: { kind: 'place', text: 'Toronto, ON' },
+        preferredLocation: 'Toronto, ON',
+        sourceCoverage: {
+          google: {
+            coverageStartedAt: T, completedAt: T + 1000, runId: 'old', locationKey: 'Vancouver, BC',
+            otherLocations: { 'Toronto, ON': { coverageStartedAt: T + 50 * DAY_MS_FOR_TEST, completedAt: T + 50 * DAY_MS_FOR_TEST + 1000, runId: 'tor' } },
+          },
+        },
+      };
+      const run = T + 10 * DAY_MS_FOR_TEST;
+      const patch = buildSourceCoverageCommitPatch(card, {
+        runId: 'van-run', collectionStartedAt: run, collectionCompletedAt: run + 1000,
+        completedSourceIds: ['google'], locationKey: 'Vancouver, BC',
+      }, 'hub');
+      const google = patch.sourceCoverage.google;
+      assert(google.locationKey === 'Vancouver, BC', 'the commit keeps its own location key');
+      assert(google.coverageStartedAt === run, 'Vancouver advances from its own bookmark, not Toronto\'s later one');
+      assert(google.completedAt === run + 1000, 'Vancouver completes at this run');
+      assert(google.otherLocations['Toronto, ON'].coverageStartedAt === T + 50 * DAY_MS_FOR_TEST, 'Toronto\'s bookmark is untouched');
+    },
+  },
+  {
     name: 'The catching-up line says when lagging platforms are only waiting on the 24-hour cooldown',
     run() {
       const at = iso => new Date(iso).getTime();
@@ -1223,6 +1290,118 @@ export default [
       assert(stalePartition.due.includes('dice') && stalePartition.due.includes('missing')
         && !stalePartition.due.includes('google'),
       'an old completion or a missing entry stays due');
+    },
+  },
+  {
+    name: 'Job Search source coverage: a platform never searched on a card with bookmarks scans from the first-scan lookback',
+    run: () => {
+      const assert = nodeAssert;
+      const t = Date.parse('2026-12-01T00:00:00Z');
+      const hub = { hubState: 'done', lastSearchCoverageStartedAt: t, lastCompletedRunAt: t + 1000 };
+      const data = { ...hub, sourceCoverage: { google: { coverageStartedAt: t, completedAt: t + 1000, runId: null } } };
+      nodeAssert.deepEqual(jobSearchSourceAnchor(data, 'n', 'linkedin'), { timestamp: null, source: 'initial-lookback' });
+      nodeAssert.deepEqual(jobSearchSourceAnchor(data, 'n', 'google'), { timestamp: t, source: 'source-coverage' });
+      // A legacy card with no bookmarks keeps the hub anchor.
+      assert.deepEqual(jobSearchSourceAnchor(hub, 'n', 'linkedin'), jobSearchNextAnchor(hub, 'n'));
+      assert.notEqual(jobSearchSourceAnchor(hub, 'n', 'linkedin').timestamp, null);
+
+      const patch = buildSourceCoverageCommitPatch(data, {
+        runId: 'r1', collectionStartedAt: t + 5000, collectionCompletedAt: t + 6000,
+        completedSourceIds: ['google'], knownSourceIds: ['google', 'linkedin'],
+      }, 'n');
+      assert.deepEqual(Object.keys(patch.sourceCoverage), ['google']);
+      const legacy = buildSourceCoverageCommitPatch(hub, {
+        runId: 'r1', collectionStartedAt: t + 5000, collectionCompletedAt: t + 6000,
+        completedSourceIds: ['google'], knownSourceIds: ['google', 'linkedin'],
+      }, 'n');
+      assert.equal(legacy.sourceCoverage.linkedin.coverageStartedAt, jobSearchNextAnchor(hub, 'n').timestamp);
+    },
+  },
+  {
+    name: 'Job Search source coverage: a location change scans from the first-scan lookback and switching back resumes',
+    run: () => {
+      const assert = nodeAssert;
+      const t1 = Date.parse('2026-12-01T00:00:00Z');
+      const t2 = Date.parse('2026-12-05T00:00:00Z');
+      const at = (text) => ({ searchLocation: { kind: 'place', text }, preferredLocation: text });
+      const lk = (text) => locationToLegacyText(getSearchLocation(at(text)));
+      const toronto = { ...at('Toronto, ON'), sourceCoverage: {} };
+      const first = buildSourceCoverageCommitPatch(toronto, {
+        runId: 'r1', collectionStartedAt: t1, collectionCompletedAt: t1, completedSourceIds: ['google'],
+        locationKey: lk('Toronto, ON'), readContextKey: 'p1-a',
+      }, 'n');
+      assert.equal(first.sourceCoverage.google.locationKey, lk('Toronto, ON'));
+      assert.equal(first.sourceCoverage.google.preferencesKey, 'p1-a');
+      const inVancouver = { ...at('Vancouver, BC'), ...first, lastCompletedRunAt: t1 };
+      assert.deepEqual(jobSearchSourceAnchor(inVancouver, 'n', 'google'), { timestamp: null, source: 'initial-lookback' });
+      const second = buildSourceCoverageCommitPatch(inVancouver, {
+        runId: 'r2', collectionStartedAt: t2, collectionCompletedAt: t2, completedSourceIds: ['google'],
+        locationKey: lk('Vancouver, BC'),
+      }, 'n');
+      assert.equal(second.sourceCoverage.google.locationKey, lk('Vancouver, BC'));
+      assert.equal(second.sourceCoverage.google.coverageStartedAt, t2);
+      assert.equal(second.sourceCoverage.google.otherLocations[lk('Toronto, ON')].coverageStartedAt, t1);
+      const back = { ...at('Toronto, ON'), ...second };
+      assert.deepEqual(jobSearchSourceAnchor(back, 'n', 'google'), { timestamp: t1, source: 'source-coverage' });
+
+      // A bookmark saved under an extra pass for the same location is reused.
+      const moved = {
+        ...at('Toronto, ON'),
+        sourceCoverage: { google: { coverageStartedAt: t2, completedAt: t2, runId: null, locationKey: lk('Vancouver, BC') } },
+        passStates: { other: { sourceCoverage: { google: { coverageStartedAt: t1, completedAt: t1, runId: null, locationKey: lk('Toronto, ON') } } } },
+      };
+      assert.equal(jobSearchSourceAnchor(moved, 'n', 'google').timestamp, t1);
+      // A legacy entry without locationKey counts as the current location.
+      const legacy = { ...at('Toronto, ON'), sourceCoverage: { google: { coverageStartedAt: t2, completedAt: t2, runId: null } } };
+      assert.equal(jobSearchSourceAnchor(legacy, 'n', 'google').timestamp, t2);
+    },
+  },
+  {
+    name: 'Job Search source coverage: a location or preferences change lifts the cooldown, unchanged settings keep it',
+    run: () => {
+      const assert = nodeAssert;
+      const now = Date.parse('2026-12-05T12:00:00Z');
+      const done = now - 3600 * 1000;
+      const entry = (extra = {}) => ({ coverageStartedAt: done, completedAt: done, runId: null, ...extra });
+      const base = { searchLocation: { kind: 'place', text: 'Toronto, ON' }, preferredLocation: 'Toronto, ON', jobPreferences: 'b' };
+      const TORONTO = locationToLegacyText(getSearchLocation(base));
+      const keyA = sourceReadContextKey('a');
+      const keyB = sourceReadContextKey('b');
+      const same = partitionSourcesByRescrapeAge({ ...base, sourceCoverage: { google: entry({ locationKey: TORONTO, preferencesKey: keyB }) } }, ['google'], now);
+      assert.deepEqual(same.due, []);
+      assert.deepEqual(same.editedSettings, []);
+      const moved = partitionSourcesByRescrapeAge({ ...base, sourceCoverage: { google: entry({ locationKey: 'Vancouver, BC' }) } }, ['google'], now);
+      assert.deepEqual(moved.due, ['google']);
+      assert.deepEqual(moved.editedSettings, [{ sourceId: 'google', reason: 'location' }]);
+      const edited = partitionSourcesByRescrapeAge({ ...base, sourceCoverage: { google: entry({ locationKey: TORONTO, preferencesKey: keyA }) } }, ['google'], now);
+      assert.deepEqual(edited.due, ['google']);
+      assert.deepEqual(edited.editedSettings, [{ sourceId: 'google', reason: 'preferences' }]);
+      const legacy = partitionSourcesByRescrapeAge({ ...base, sourceCoverage: { google: entry() } }, ['google'], now);
+      assert.deepEqual(legacy.due, []);
+      assert.equal(legacy.fresh.length, 1);
+    },
+  },
+  {
+    name: 'Job Search source coverage: queries never searched on a platform are listed apart from the bookmarked ones',
+    run: () => {
+      const assert = nodeAssert;
+      const t = Date.parse('2026-12-01T00:00:00Z');
+      const now = new Date('2026-12-05T12:00:00Z');
+      const base = { searchLocation: { kind: 'place', text: 'Toronto, ON' }, preferredLocation: 'Toronto, ON' };
+      const patch = buildSourceCoverageCommitPatch({ ...base, sourceCoverage: {} }, {
+        runId: 'r1', collectionStartedAt: t, collectionCompletedAt: t, completedSourceIds: ['google'],
+        queryTexts: ['Data   Analyst', 'NURSE'],
+      }, 'n');
+      assert.deepEqual(patch.sourceCoverage.google.queryKeys, ['data analyst', 'nurse']);
+      const data = { ...base, ...patch };
+      const result = resolveSourceQueryKnowledge(data, 'n', ['google', 'linkedin'], ['data analyst', 'Chef'], now, 30);
+      assert.deepEqual(Object.keys(result), ['google']);
+      assert.deepEqual(result.google.newQueries, ['Chef']);
+      assert.deepEqual(result.google.knownQueries, ['data analyst']);
+      assert.equal(result.google.knownWindow.startTimestamp, expectedWindow(t, 'source-coverage', now, 30).startTimestamp);
+      // Legacy bookmark: every query is known.
+      const legacy = { ...base, sourceCoverage: { google: { coverageStartedAt: t, completedAt: t, runId: null } } };
+      assert.deepEqual(resolveSourceQueryKnowledge(legacy, 'n', ['google'], ['Chef'], now, 30).google.newQueries, []);
     },
   },
 ];

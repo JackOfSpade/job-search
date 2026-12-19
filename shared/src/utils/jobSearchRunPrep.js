@@ -72,7 +72,7 @@ export function deriveSearchTitles(preferencePlan) {
 // still WRITES `resolvedRoles: []`, which that sentinel cannot distinguish
 // from "this hub has never locked". Every future scan then re-pays the
 // expensive two-pass interpretation handoff (a human copy/paste with no
-// timeout) FOREVER, and settingsFrozen never engages. `resolvedRolesMeta` is
+// timeout) FOREVER. `resolvedRolesMeta` is
 // written IFF a resolution actually ran (see freshRoleLockPatch below), so it
 // is the one sentinel that is true exactly when the lock exists, empty result
 // or not. Every lock-existence check in this module must go through this

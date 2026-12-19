@@ -5,7 +5,7 @@ import { LocationScrapeDates } from './jobsearch/LocationScrapeDates';
 import { settlePreFenceCanvasBatches } from '../../../../shared/src/utils/quitCommitSettle';
 import { jobWorkflowNeedsQuitPause } from '../../../../shared/src/utils/quitWorkflowPause';
 import { hasLegacyPageScoring } from '../../../../shared/src/utils/jobScoringContract';
-import React, { useRef, useEffect, useCallback, useContext, useMemo, useState, useId, useSyncExternalStore } from 'react';
+import React, { useRef, useEffect, useCallback, useContext, useMemo, useState, useSyncExternalStore } from 'react';
 import { useReactFlow, useStore } from '@xyflow/react';
 import { CanvasNavigationContext } from '../../../../shared/src/contexts/CanvasNavigationContext';
 import { useModuleRunQueue } from '../../../../shared/src/contexts/useModuleRunQueue';
@@ -434,16 +434,16 @@ function titleOperatorHits(titles) {
   return [...hits];
 }
 
-function titleOperatorAdvisory(hits, locked = false) {
+function titleOperatorAdvisory(hits, completed = false) {
   if (!Array.isArray(hits) || hits.length === 0) return null;
   return (
     <div
-      className={`w-full rounded-md border px-2 py-1.5 text-[9px] leading-snug ${locked
+      className={`w-full rounded-md border px-2 py-1.5 text-[9px] leading-snug ${completed
         ? 'border-white/10 bg-white/5 text-white/40'
         : 'border-amber-400/25 bg-amber-400/5 text-amber-100/80'}`}
     >
-      <p className={`font-medium mb-1 ${locked ? 'text-white/60' : 'text-amber-200/85'}`}>
-        {locked ? 'Saved search-title note' : 'Title may not search as typed'}
+      <p className={`font-medium mb-1 ${completed ? 'text-white/60' : 'text-amber-200/85'}`}>
+        {completed ? 'Saved search-title note' : 'Title may not search as typed'}
       </p>
       <p>Operator syntax ({hits.join(', ')}) is sent to boards as literal words.</p>
     </div>
@@ -678,7 +678,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
   useScanMemory({ canvasFilePath, nodeId: id, data, getNode, updateGlobal });
   const moduleRunQueue = useModuleRunQueue();
   const jobSearchCoordinator = useJobSearchCoordinator();
-  const jobPreferencesHelpId = useId();
   const [canvasFileImportOpen, setCanvasFileImportOpen] = useState(false);
   const [selectedCanvasFileSelections, setSelectedCanvasFileSelections] = useState([]);
   const canvasCareerFiles = useMemo(() => canvasCareerImportCandidates(canvasNodes), [canvasNodes]);
@@ -6091,7 +6090,7 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
         retryOperationFor: null,
         dragHover: null,
         // Same ROLE LOCKING rule as the full clear: the role list was derived
-        // from the old career data, so the preferences reopen with it. The kept
+        // from the old career data, so it goes with it. The kept
         // jobs, their run token, and scan history are untouched.
         ...buildJobHubCareerOnlyClearPatch({ jobAnalysisClearedAt, jobAnalysisClearedRunId }),
         // Bookmarks keep the career data they were searched with, so new
@@ -6124,11 +6123,8 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
       aiSkipped: false, collectionOnly: false, testMode: false,
       resultDisposition: null,
       pinnedTitles: null,
-      // ROLE LOCKING: Clear career data is the canonical unlock — the whole
-      // reason the preferences are safe to freeze read-only (see the Search Preferences
-      // render in both states) is that clearing career data is the one
-      // guaranteed way back to editable preferences. Must ship in the SAME
-      // update as the career-data wipe above, never separately.
+      // ROLE LOCKING: the saved role list was derived from this career data.
+      // Must ship in the SAME update as the career-data wipe, never separately.
       searchBriefPlan: null, resolvedRoles: null, resolvedRolesMeta: null,
       pendingJobs: null, scrapeWarnings: [], dragHover: null,
       collectionScopeCaveats: [],
@@ -6218,23 +6214,13 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
     || (data.queuedModuleRun ? 'Queued' : null)
     || (controlsLocked ? 'Busy' : null);
   const errorControlsLocked = !!data.locked || !!data.queuedModuleRun || manualAiRecoveryAdmissionLocked;
-  // SETTINGS LOCKING: PERMANENT freeze of every user-configurable setting
-  // (Search Preferences, location, remote residences, jobs/pages depth, and enabled
-  // platforms) once roles have been resolved — distinct
-  // from controlsLocked/errorControlsLocked above (those mean "busy right
-  // now": a queued run, a hub lock, cleanup pending — and clear on their
-  // own). settingsFrozen clears only through Clear career data or a
-  // career-data-wiping Reset (see roleLockClearPatch / handleClearCareerFiles)
-  // — never on a timer, a completed run, or an unlock toggle. Do NOT merge
-  // these two concepts: a future "busy OR frozen" collapse would silently
-  // let a transient unlock (e.g. a queued run finishing) re-open settings
-  // that must stay fixed until a full reset, breaking re-scan reproducibility.
+  // Settings stay editable after a search: only the transient locks above
+  // freeze them. A preferences or career change makes the next search resolve
+  // roles again (roleLockMatchesPreferences).
   const resolvedRoles = Array.isArray(data.resolvedRoles) ? data.resolvedRoles : [];
-  // FIX 2: hasResolvedRoleLock (resolvedRolesMeta), not resolvedRoles.length —
-  // a legitimate zero-title resolution still locked this hub and must freeze
-  // settings, or a hub whose preferences genuinely resolve to no titles would leave
-  // every setting editable forever and re-run the resolver on every scan.
-  const settingsFrozen = hasResolvedRoleLock(data)
+  // resolvedRolesMeta, not resolvedRoles.length: a resolution may yield no
+  // titles. Hidden once the career data they came from is replaced.
+  const rolesResolved = hasResolvedRoleLock(data)
     && careerSnapshotBindingMatches(data.resolvedRolesMeta, normalizedJobCareerSnapshotId(data.careerSnapshotId));
 
   // Compute running total from per-source progress
@@ -7996,10 +7982,10 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                   {/* Not gated on hasReusableCareerProfile — a partially-wedged
                       identity (locked with no parsed profile) is exactly the
                       case that most needs clearing. */}
-                  {!controlsLocked && (
+                  {!controlsLocked && !coordinatorOwnsCareer && (
                     <TwoStepConfirmButton
-                      label={coordinatorOwnsCareer ? 'Reset Roles' : 'Clear Career Data'}
-                      confirmLabel={coordinatorOwnsCareer ? 'Click again to reset roles' : 'Click again to clear career data'}
+                      label="Clear Career Data"
+                      confirmLabel="Click again to clear career data"
                       onConfirm={handleClearCareerFiles}
                       className="mt-1.5 px-3 py-1 rounded-full bg-white/5 text-white/45 hover:bg-white/10 hover:text-white/70 text-[10px] border border-white/10 transition-colors"
                       armedClassName="mt-1.5 px-3 py-1 rounded-full bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 text-[10px] border border-amber-400/40 transition-colors"
@@ -8035,49 +8021,35 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                     onChange={(e) => setJobPreferences(e.target.value)}
                     rows={3}
                     maxLength={4000}
-                    aria-describedby={settingsFrozen ? jobPreferencesHelpId : undefined}
-                    // settingsFrozen is PERMANENT (roles locked on the first run,
-                    // taking every setting below with them) — distinct from
-                    // controlsLocked's transient "busy right now". Reusing the
-                    // same disabled styling here is deliberate: it reads as
-                    // intentionally locked, not merely temporarily busy.
-                    disabled={controlsLocked || settingsFrozen}
+                    disabled={controlsLocked}
                     className="w-full resize-y px-2 bg-white/5 border border-white/10 rounded text-white/70 text-[10px] py-1 focus:outline-none focus:border-blue-400/50 placeholder:text-white/25 leading-snug disabled:cursor-not-allowed disabled:opacity-50"
                   />
-                  {/* One explanation for the whole frozen settings group, not a
-                      per-control repeat: every setting below shares the same
-                      lock and the same unlock path. */}
-                  {settingsFrozen && (
-                    <span id={jobPreferencesHelpId} className="text-[9px] leading-snug text-white/25">
-                      Settings locked after the first search. Clear career data to unlock.
-                    </span>
-                  )}
-                  {/* Trusting one AI decision for every future scan deserves to
-                      be visible, not just implied by the disabled textarea. */}
-                  {settingsFrozen && (
+                  {/* The roles future scans search for are an AI decision, so
+                      they are shown. */}
+                  {rolesResolved && (
                     <p className="text-[9px] leading-snug text-emerald-300/55">
                       {resolvedRoles.length > 0
-                        ? `Locked roles: ${resolvedRoles.join(', ')}`
-                        : 'No specific roles were saved, so searches are not narrowed to a role list.'}
+                        ? `Current roles: ${resolvedRoles.join(', ')}`
+                        : 'No specific roles are saved, so searches are not narrowed to a role list.'}
                     </p>
                   )}
                   <SearchPreferencesAdvisories
                     searchBriefPlan={data.searchBriefPlan || null}
-                    completedLocked={settingsFrozen}
+                    completed={rolesResolved}
                   />
                   {/* FIX 5: see titleOperatorAdvisory's header comment — the
                       resolved titles are what actually gets sent to job
                       boards verbatim, so this checks THEM, not the raw preferences
                       text (which the AI may have transformed away from any
                       literal operator syntax it happened to contain). */}
-                  {titleOperatorAdvisory(resolvedTitleOperatorHits, settingsFrozen)}
+                  {titleOperatorAdvisory(resolvedTitleOperatorHits, rolesResolved)}
                 </label>
                 <JobSearchLocationFields
                   searchLocation={searchLocation}
                   setSearchLocation={setSearchLocation}
                   searchLocations={searchLocations}
                   setSearchLocations={setSearchLocations}
-                  disabled={controlsLocked || settingsFrozen}
+                  disabled={controlsLocked}
                 />
                 <LocationScrapeDates groups={locationScrapeGroups} state="setup" part="next" />
                 {canChooseInitialLookback && (
@@ -8095,9 +8067,9 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                         data-native-undo="true"
                         aria-label="First scan lookback in days"
                         value={initialJobSearchLookbackDays(data)}
-                        disabled={controlsLocked || settingsFrozen}
+                        disabled={controlsLocked}
                         onChange={(event) => {
-                          if (controlsLocked || settingsFrozen) return;
+                          if (controlsLocked) return;
                           updateGlobal(id, {
                             initialLookbackDays: normalizeJobSearchInitialLookbackDays(event.target.value),
                           });
@@ -8112,7 +8084,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                   <JobCollectionLimitsControl
                     collectionLimits={collectionLimits}
                     setCollectionLimits={setCollectionLimits}
-                    disabled={settingsFrozen}
                   />
                 )}
                 {!controlsLocked && (
@@ -8122,7 +8093,6 @@ export const JobSearchNode = React.memo(function JobSearchNode({ id, data }) {
                     collectionLimits={collectionLimits}
                     availableSourceIds={ACTIVE_JOB_SOURCES}
                     searchLocation={searchLocation}
-                    disabled={settingsFrozen}
                   />
                 )}
                 {savedAnalysisPanel}

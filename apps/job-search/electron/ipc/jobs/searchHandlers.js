@@ -56,7 +56,7 @@ import { boardClosedSetAside } from '../../../../../shared/electron/ipc/official
 import { getVerificationSnapshot, markManualSolveRequired, orderBrowserSources, recordVerificationOutcome, resetManualSolveTracking, wasManualSolveRequired } from '../../../../../shared/electron/ipc/scrapeVerification.js';
 import { CANCEL_CAUSE_LABELS, CHECKPOINT_PRESERVING_ABORT_CAUSES, JobOperationSupersededError, claimExactJobRunExecution, isJobOperationSupersededError, normalizeCareerSnapshotIdentifier, requireSavedJobRecoveryCanvas, shouldDiscardJobRunAfterAbort } from '../../../../../shared/electron/ipc/jobs/analysisStore.js';
 import { describeSearchRequestContext } from './searchRequestParameters.js';
-import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByPageError, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
+import { abortableDelay, authoritativeFreshJobSearchWindow, buildAlreadyReadHook, buildJobTasks, completedJobSourceIds, effectiveJobSearchWindow, enrichLinkedInDescriptionsLocked, getEgressIp, glassdoorPostedBucket, indeedNativeLoginResumeState, listWalkStoppedByPageError, listWalkStoppedByProviderBlock, manualAiPreSearchRecoveryWindow, narrowJobSearchSourceWindows, narrowKnownQueryWindows, queryWalkWindow, runCooldownProbe, selectIndeedResumePlan, walkerAlreadyReadTest, withFreshManualScraperTelemetry } from './collection.js';
 import { reconcileSearchFunnel, validateExactResumeRun } from '../../../../../shared/electron/ipc/jobs/scoring.js';
 import { ACTIVE_SOURCE_IDS, ACTIVE_SOURCE_ID_SET, BROWSER_SCRAPE_ORDER, EXACT_RESUME_PROVIDER_ONLY_SOURCE_IDS, JOB_SOURCE_DISPLAY_NAMES, WALK_GUARD_WARNING_CODE, acceptProviderSearchResults, boundedDedupProvenance, boundedRecoveryBlockedUrls, canRecoverGatheredRunDirectly, capPlatformJobsAfterWindow, dedupByTitleCompany, extractExecutedGoogleQueryStrings, filterJobsByDescriptionEvidence, filterJobsByDescriptionEvidenceInSlices, planRunCarryOver, browserQueryProgress, getCompletedQueriesFromDetail, getEffectiveSourceWarning, getQueryProgressTotal, hasResolvedJobDescription, stagedReadKeysForResume, createReadElsewhereRegistry, glassdoorCardSalaryCarryover, preferDescribedRows, jobSourceAuthPreflightScope, jobSourceRecoveryDisposition, linkedInBrowserUnavailableWarning, linkedInShortDescriptionWarning, linkedInWalkComplete, listingReadProgress, listingsReadElsewhere, stagedUnreadQueryIndexes, mergeJobSourceCollectionCap, orderedBlockedManualSourceUrls, reconcileTitleRelevanceFunnel, refreshManualSourceUrlIndex, sanitizeWalkGuards, synthScrapeWarning, walkGuardWarning } from '../../../../../shared/electron/ipc/jobs/sourceRules.js';
 import { clearLinkedInCeiling, jobsTelemetry, linkedinCeiling, rememberLinkedInCeiling, stampIndeedLoginConfirmed } from '../../../../../shared/electron/ipc/jobs/state.js';
@@ -145,7 +145,7 @@ export function registerSearchHandlers(ctx) {
     return outcome;
   });
   // ── Search Jobs (Multi-Source Phase 2) ────────────────────────────────────
-  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null, compactResult = false }, signal) => {
+  handleSafe('search-jobs', async (event, { queries: rawQueries, nodeId, careerSnapshotId, operationAuthority = null, lastCompletedRunAt = null, initialLookbackDays = null, searchWindow: requestedSearchWindow = null, sourceSearchWindows = null, sourceKnownQueryWindows = null, canvasFilePath, preferredLocation, rawLocation, collectionLimits, enabledSourceIds, jobPreferences = '', jobPreferencePlan = null, jobPreferencesInterpretation = null, countryScope = '', resume = false, resumeRunId = null, finishWithStaged = false, providerPhaseOnly: requestedProviderPhaseOnly = false, profileFingerprint = null, manualAiPreSearchRecovery = null, sourceFinishedQueries = null, sourceReadKeys = null, sourceOwedKeys = null, memberReadKeys = null, runOrigin, profileInputMode, members = null, queryLocations = null, queryCountries = null, queryMembers = null, compactResult = false }, signal) => {
     // Every scrape is a Coordinator run (coordinatorRun.js): a request without `members` is refused.
     const coordinator = admitCoordinatorRequest({ members, queries: rawQueries, queryLocations, queryCountries, queryMembers });
     if (coordinator.refusal) {
@@ -295,6 +295,9 @@ export function registerSearchHandlers(ctx) {
     // Per-platform windows may only NARROW the run window. A recovered run's members froze
     // their per-platform windows with the run, and narrowing never widens the recovered window.
     let activeSourceSearchWindows = narrowJobSearchSourceWindows(sourceSearchWindows, activeSearchWindow);
+    // Queries already searched on a platform walk their own narrower window (collection.js
+    // only ever shortens a walk with it); not persisted, a resume may walk wider.
+    const knownQueryWindowsBySource = narrowKnownQueryWindows(sourceKnownQueryWindows, activeSearchWindow);
     const sourceWindowFor = (sourceId) => (
       activeSourceSearchWindows && Object.hasOwn(activeSourceSearchWindows, sourceId)
         ? activeSourceSearchWindows[sourceId]
@@ -321,6 +324,14 @@ export function registerSearchHandlers(ctx) {
     let coverageWalk = { horizonBySource: {}, postedSinceBySource: {} };
     const walkAgeDaysFor = (sourceId) => coverageWalk.horizonBySource[sourceId] ?? ageDaysFor(sourceId);
     const walkPostedSinceFor = (sourceId) => coverageWalk.postedSinceBySource[sourceId] ?? postedSinceFor(sourceId);
+    // One request for several queries (Indeed's launcher takes one lookback) uses the widest of
+    // their own windows, and the source walk when any of them is new: it never widens.
+    const walkAgeDaysForQueries = (sourceId, queryTexts) => {
+      const platform = walkAgeDaysFor(sourceId);
+      const texts = Array.isArray(queryTexts) ? queryTexts : [];
+      if (texts.length === 0) return platform;
+      return Math.max(...texts.map(text => queryWalkWindow(knownQueryWindowsBySource, sourceId, text, platform, null).days));
+    };
     const walkAgeDaysBySource = () => ({ ...ageDaysBySource(), ...coverageWalk.horizonBySource });
     const walkPostedSinceBySource = () => ({ ...postedSinceBySource(), ...coverageWalk.postedSinceBySource });
     let activeJobPreferences = typeof jobPreferences === 'string' ? jobPreferences.slice(0, 4000) : '';
@@ -1311,6 +1322,7 @@ export function registerSearchHandlers(ctx) {
       collectionStartTimestamp: activeSearchWindow.startTimestamp,
       maxAgeDaysBySource: walkAgeDaysBySource(),
       collectionStartTimestampBySource: walkPostedSinceBySource(),
+      knownQueryWindowsBySource,
       onSightings: (...args) => recordSightings(...args),
     });
     const taskBuildPairs = {
@@ -1875,7 +1887,7 @@ export function registerSearchHandlers(ctx) {
         // Coordinator's Indeed (or this run's other Indeed host) never resets it.
         const r = await runInScrapeCall({
           runId: activeRunId, nodeId, sourceId: 'indeed', hostKey: `indeed@${host}`, visitedSourceIds: ['indeed'],
-        }, () => fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, walkAgeDaysFor('indeed'), userDataDir, (detail) => {
+        }, () => fetchIndeedListingsBrowser(indeedPlan.queries, combinedSignal, walkAgeDaysForQueries('indeed', indeedPlan.queries), userDataDir, (detail) => {
           emitProgress({ nodeId, sourceId: 'indeed', status: 'searching', count: 0, detail, completed: getCompletedQueriesFromDetail(detail, queryTotal), total: queryTotal });
         }, indeedPlan.startPages, stageOnPage, location, normalizedCollectionLimits, indeedPlan.pageBudgets, true, activeIndeedIndexes, walkPostedSinceFor('indeed'), alreadyReadBySource.indeed || null,
           // Listings still owed from before Indeed's date moved are opened whatever their date.
@@ -2646,6 +2658,7 @@ export function registerSearchHandlers(ctx) {
             await afterSearchProviderResult(sourceId, result);
             await assertSearchCurrent();
           }, walkAgeDaysBySource(), carriedQueriesBySource, {
+            knownQueryWindowsBySource,
             // LinkedIn checkpoints each finished query through the browser
             // sources' page ledger, and a resume skips the ones already terminal.
             queryPlansBySource: resumeStartPages,

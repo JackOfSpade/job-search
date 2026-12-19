@@ -66,6 +66,31 @@ export default [
     },
   },
   {
+    name: 'mergeScanEntry keeps the bookmarks of both locations when the newer entry wins',
+    run() {
+      const a = { sourceCoverage: { x: { coverageStartedAt: 1, completedAt: 100, locationKey: 'Austin', otherLocations: { Dallas: { coverageStartedAt: 7, completedAt: 50 } } } } };
+      const b = { sourceCoverage: { x: { coverageStartedAt: 2, completedAt: 200, locationKey: 'Toronto', otherLocations: { Dallas: { coverageStartedAt: 8, completedAt: 60 } } } } };
+      const snapshot = JSON.stringify([a, b]);
+      for (const [first, second] of [[a, b], [b, a]]) {
+        const x = mergeScanEntry(first, second).sourceCoverage.x;
+        assert.equal(x.locationKey, 'Toronto');
+        assert.equal(x.completedAt, 200);
+        assert.deepEqual(x.otherLocations, {
+          Austin: { coverageStartedAt: 1, completedAt: 100 },
+          Dallas: { coverageStartedAt: 8, completedAt: 60 },
+        });
+      }
+      assert.equal(JSON.stringify([a, b]), snapshot);
+      const many = {};
+      for (let i = 0; i < 8; i += 1) many[`L${i}`] = { coverageStartedAt: 1, completedAt: i };
+      const bounded = mergeScanEntry(
+        { sourceCoverage: { x: { completedAt: 500, locationKey: 'Own', otherLocations: many } } },
+        { sourceCoverage: { x: { completedAt: 1, locationKey: 'Own' } } },
+      ).sourceCoverage.x;
+      assert.deepEqual(Object.keys(bounded.otherLocations).sort(), ['L3', 'L4', 'L5', 'L6', 'L7']);
+    },
+  },
+  {
     name: 'scan memory round-trips, merges on save, and a missing file loads empty',
     async run() {
       const dir = tmp();

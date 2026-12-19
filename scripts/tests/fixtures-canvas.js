@@ -1825,8 +1825,8 @@ export default [
         },
       };
       const roleLockedRestore = mergeNonRestorableNodeDataFromLive([historical], [roleLockedLive])[0];
-      assert(roleLockedRestore.data.initialLookbackDays === 30,
-        'the first-search lookback is undoable while setup is unlocked, but a role-locked Search keeps its live setting with every other frozen setting');
+      assert(roleLockedRestore.data.initialLookbackDays === historical.data.initialLookbackDays,
+        'settings stay editable after roles are resolved, so Undo restores them there too');
 
       const historicalRuntimeOnly = { ...historical, data: { ...historical.data, hubState: 'done', jobRunId: 'another-run', scoredJobs: [] } };
       const historicalSettingEdit = { ...historical, data: { ...historical.data, jobPreferences: 'A different setting' } };

@@ -3,24 +3,20 @@
     "data analyst",
     "business analyst"
   ],
-  "lastCompletedRunAt": {
-    "baseOffsetMs": -259200000
-  },
+  "lastCompletedRunAt": null,
   "initialLookbackDays": 21,
   "searchWindow": {
     "startTimestamp": {
-      "localMidnightDaysBeforeBaseDay": 3
+      "localMidnightDaysBeforeBaseDay": 21
     },
     "anchorTimestamp": {
-      "localMidnightDaysBeforeBaseDay": 3
+      "localMidnightDaysBeforeBaseDay": 21
     },
-    "completionTimestamp": {
-      "baseOffsetMs": -259200000
-    },
-    "capped": false,
-    "capReason": null,
-    "providerLookbackDays": 4,
-    "anchorSource": "source-coverage"
+    "completionTimestamp": null,
+    "capped": true,
+    "capReason": "no-completion",
+    "providerLookbackDays": 22,
+    "anchorSource": "initial-lookback"
   },
   "collectionLimits": {
     "jobsPerPlatform": 6,
@@ -56,33 +52,29 @@
   "sourceSearchWindows": {
     "google": {
       "startTimestamp": {
-        "localMidnightDaysBeforeBaseDay": 2
+        "localMidnightDaysBeforeBaseDay": 21
       },
       "anchorTimestamp": {
-        "localMidnightDaysBeforeBaseDay": 2
+        "localMidnightDaysBeforeBaseDay": 21
       },
-      "completionTimestamp": {
-        "baseOffsetMs": -172800000
-      },
-      "capped": false,
-      "capReason": null,
-      "providerLookbackDays": 3,
-      "anchorSource": "last-completed"
+      "completionTimestamp": null,
+      "capped": true,
+      "capReason": "no-completion",
+      "providerLookbackDays": 22,
+      "anchorSource": "initial-lookback"
     },
     "indeed": {
       "startTimestamp": {
-        "localMidnightDaysBeforeBaseDay": 2
+        "localMidnightDaysBeforeBaseDay": 21
       },
       "anchorTimestamp": {
-        "localMidnightDaysBeforeBaseDay": 2
+        "localMidnightDaysBeforeBaseDay": 21
       },
-      "completionTimestamp": {
-        "baseOffsetMs": -172800000
-      },
-      "capped": false,
-      "capReason": null,
-      "providerLookbackDays": 3,
-      "anchorSource": "last-completed"
+      "completionTimestamp": null,
+      "capped": true,
+      "capReason": "no-completion",
+      "providerLookbackDays": 22,
+      "anchorSource": "initial-lookback"
     },
     "linkedin": {
       "startTimestamp": {

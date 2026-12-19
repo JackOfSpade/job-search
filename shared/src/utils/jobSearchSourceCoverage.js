@@ -80,6 +80,7 @@ export function normalizeSourceCoverage(raw) {
     if (coverageStartedAt == null) continue;
     const completedAt = normalizeCompletionTimestamp(entry.completedAt) ?? coverageStartedAt;
     const careerSnapshotId = coverageCareerSnapshotId(entry.careerSnapshotId);
+    const others = normalizeOtherLocations(entry.otherLocations);
     normalized[sourceId] = {
       coverageStartedAt,
       completedAt,
@@ -88,9 +89,104 @@ export function normalizeSourceCoverage(raw) {
       // cooldown is lifted when today's career data differs from it by more
       // than half (see careerTextDifference).
       ...(careerSnapshotId ? { careerSnapshotId } : {}),
+      ...bookmarkContextFields(entry),
+      ...(Object.keys(others).length > 0 ? { otherLocations: others } : {}),
     };
   }
   return normalized;
+}
+
+const MAX_OTHER_LOCATIONS = 5;
+const MAX_QUERY_KEYS = 200;
+const MAX_LOCATION_KEY_LENGTH = 300;
+
+/** A query text as bookmarks compare it: NFC, collapsed whitespace, lowercase. */
+export function normalizeSourceQueryKey(text) {
+  return typeof text === 'string' ? text.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase() : '';
+}
+
+function normalizeQueryKeys(value) {
+  if (!Array.isArray(value)) return null;
+  const seen = new Set();
+  for (const query of value) {
+    const key = normalizeSourceQueryKey(query);
+    if (!key || key.length > MAX_FINISHED_QUERY_LENGTH_FOR_KEYS) continue;
+    seen.add(key);
+    if (seen.size >= MAX_QUERY_KEYS) break;
+  }
+  return [...seen];
+}
+const MAX_FINISHED_QUERY_LENGTH_FOR_KEYS = 300;
+
+/** The optional fields a bookmark records about the run that wrote it. */
+function bookmarkContextFields(entry) {
+  const locationKey = typeof entry.locationKey === 'string' ? entry.locationKey.trim() : '';
+  const preferencesKey = readContextKeyOf(entry.preferencesKey);
+  const queryKeys = normalizeQueryKeys(entry.queryKeys);
+  return {
+    ...(locationKey && locationKey.length <= MAX_LOCATION_KEY_LENGTH ? { locationKey } : {}),
+    ...(preferencesKey ? { preferencesKey } : {}),
+    ...(queryKeys ? { queryKeys } : {}),
+  };
+}
+
+/** Bookmarks kept for the locations this platform is not currently searching. */
+function normalizeOtherLocations(raw) {
+  const out = {};
+  if (!isPlainRecord(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!isSafeSourceId(key) || key.length > MAX_LOCATION_KEY_LENGTH || !isPlainRecord(raw[key])) continue;
+    const entry = raw[key];
+    const coverageStartedAt = normalizeCompletionTimestamp(entry.coverageStartedAt);
+    if (coverageStartedAt == null) continue;
+    const careerSnapshotId = coverageCareerSnapshotId(entry.careerSnapshotId);
+    const { locationKey: _ignored, ...context } = bookmarkContextFields(entry);
+    out[key] = {
+      coverageStartedAt,
+      completedAt: normalizeCompletionTimestamp(entry.completedAt) ?? coverageStartedAt,
+      runId: typeof entry.runId === 'string' && entry.runId.trim() ? entry.runId : null,
+      ...(careerSnapshotId ? { careerSnapshotId } : {}),
+      ...context,
+    };
+    if (Object.keys(out).length >= MAX_OTHER_LOCATIONS) break;
+  }
+  return out;
+}
+
+function currentLocationText(data) {
+  return String(locationToLegacyText(getSearchLocation(data || {})) || '').trim();
+}
+
+function bookmarkIn(coverage, sourceId, location) {
+  const entry = hasOwn(coverage, sourceId) ? coverage[sourceId] : null;
+  if (!entry) return null;
+  if (!entry.locationKey || entry.locationKey === location) return entry;
+  if (entry.otherLocations && hasOwn(entry.otherLocations, location)) {
+    return { ...entry.otherLocations[location], locationKey: location };
+  }
+  return null;
+}
+
+/**
+ * This platform's bookmark for the card's CURRENT location: its own entry when
+ * that was committed for this location (or by a legacy run that did not record
+ * one), else the one kept for this location beside it, else one saved for the
+ * same location under another pass (a location moved between first and extra
+ * position). Null when this location was never searched on the platform.
+ */
+export function sourceBookmarkForLocation(data, sourceId, coverage = normalizeSourceCoverage(data?.sourceCoverage)) {
+  if (!isSafeSourceId(sourceId)) return null;
+  const location = currentLocationText(data);
+  const own = bookmarkIn(coverage, sourceId, location);
+  if (own) return own;
+  let best = null;
+  const states = isPlainRecord(data?.passStates) ? Object.values(data.passStates) : [];
+  for (const state of states) {
+    if (!isPlainRecord(state)) continue;
+    const found = bookmarkIn(normalizeSourceCoverage(state.sourceCoverage), sourceId, location);
+    if (found && found.locationKey === location && (!best || found.coverageStartedAt > best.coverageStartedAt)) best = found;
+  }
+  return best;
 }
 
 /**
@@ -140,18 +236,34 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
   const requestedIds = uniqueSourceIds(sourceIds);
   // Platforms behind the newest bookmark among the requested ones, the same
   // test the card uses. When any is behind, only those are catching up.
-  const covered = requestedIds.filter(id => hasOwn(sourceCoverage, id));
+  // Only a bookmark for the card's current location counts.
+  const bookmarks = {};
+  for (const id of requestedIds) {
+    const found = sourceBookmarkForLocation(data, id, sourceCoverage);
+    if (found) bookmarks[id] = found;
+  }
+  const currentPreferencesKey = sourceReadContextKey(data?.jobPreferences);
+  const editedSettings = [];
+  const covered = requestedIds.filter(id => hasOwn(bookmarks, id));
   const newestStart = covered.length > 0
-    ? Math.max(...covered.map(id => sourceCoverage[id].coverageStartedAt))
+    ? Math.max(...covered.map(id => bookmarks[id].coverageStartedAt))
     : null;
   const behindIds = new Set(covered.filter(id => sourceIsCatchingUp({
-    bookmark: sourceCoverage[id].coverageStartedAt,
-    completedAt: sourceCoverage[id].completedAt,
+    bookmark: bookmarks[id].coverageStartedAt,
+    completedAt: bookmarks[id].completedAt,
     newest: newestStart,
   })));
   for (const sourceId of requestedIds) {
-    const entry = hasOwn(sourceCoverage, sourceId) ? sourceCoverage[sourceId] : null;
+    const entry = hasOwn(bookmarks, sourceId) ? bookmarks[sourceId] : null;
     const completedAt = entry ? entry.completedAt : null;
+    if (!entry && hasOwn(sourceCoverage, sourceId)) {
+      const rawCompletedAt = sourceCoverage[sourceId].completedAt;
+      if (rawCompletedAt <= nowMs && nowMs - rawCompletedAt < JOB_SOURCE_RESCRAPE_INTERVAL_MS) {
+        editedSettings.push({ sourceId, reason: 'location' });
+      }
+      due.push(sourceId);
+      continue;
+    }
     if (
       completedAt != null
       && completedAt <= nowMs
@@ -160,6 +272,12 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
       const spanExceeds = completedAt - entry.coverageStartedAt > JOB_SOURCE_RESCRAPE_INTERVAL_MS;
       if (behindIds.size > 0 ? behindIds.has(sourceId) : spanExceeds) {
         catchingUp.push({ sourceId, coverageStartedAt: entry.coverageStartedAt, completedAt });
+        due.push(sourceId);
+        continue;
+      }
+      // Searched under other job preferences: different searches, no cooldown.
+      if (entry.preferencesKey && entry.preferencesKey !== currentPreferencesKey) {
+        editedSettings.push({ sourceId, reason: 'preferences' });
         due.push(sourceId);
         continue;
       }
@@ -184,7 +302,7 @@ export function partitionSourcesByRescrapeAge(data, sourceIds, now = Date.now(),
     }
     due.push(sourceId);
   }
-  return { due, fresh, careerChanged, catchingUp };
+  return { due, fresh, careerChanged, catchingUp, editedSettings };
 }
 
 /**
@@ -233,7 +351,7 @@ export function coolingCareerSnapshotIds(data, sourceIds, now = Date.now(), { un
   const saved = savedCareerDifferences(data);
   const found = new Set();
   for (const { sourceId } of fresh) {
-    const searchedWith = sourceCoverage[sourceId]?.careerSnapshotId;
+    const searchedWith = sourceBookmarkForLocation(data, sourceId, sourceCoverage)?.careerSnapshotId;
     if (!searchedWith || searchedWith === current) continue;
     if (unsavedOnly && hasOwn(saved, searchedWith)) continue;
     found.add(searchedWith);
@@ -345,12 +463,41 @@ export function jobSearchSourceAnchor(
   normalizedCoverage = normalizeSourceCoverage(data?.sourceCoverage),
 ) {
   if (isSafeSourceId(sourceId)) {
-    const sourceCoverage = normalizedCoverage;
-    if (hasOwn(sourceCoverage, sourceId)) {
-      return { timestamp: sourceCoverage[sourceId].coverageStartedAt, source: 'source-coverage' };
-    }
+    const bookmark = sourceBookmarkForLocation(data, sourceId, normalizedCoverage);
+    if (bookmark) return { timestamp: bookmark.coverageStartedAt, source: 'source-coverage' };
+    // Other platforms (or locations) have bookmarks but this one never searched
+    // here: it scans from the first-scan lookback. An empty map is a legacy card.
+    if (Object.keys(normalizedCoverage).length > 0) return { timestamp: null, source: 'initial-lookback' };
   }
   return jobSearchNextAnchor(data, nodeId);
+}
+
+/**
+ * Per platform with a bookmark for this location: which of `queries` it never
+ * searched there (`newQueries`, they need the first-scan lookback), which it did
+ * (`knownQueries`, they resume from the bookmark) and the bookmark's window.
+ * A bookmark without queryKeys (legacy) knows every query.
+ */
+export function resolveSourceQueryKnowledge(data, nodeId, sourceIds, queries, now = new Date(), initialLookbackDays) {
+  const out = {};
+  const coverage = normalizeSourceCoverage(data?.sourceCoverage);
+  const texts = (Array.isArray(queries) ? queries : []).filter(query => typeof query === 'string' && query.trim());
+  for (const sourceId of uniqueSourceIds(sourceIds)) {
+    const bookmark = sourceBookmarkForLocation(data, sourceId, coverage);
+    if (!bookmark) continue;
+    const known = bookmark.queryKeys ? new Set(bookmark.queryKeys) : null;
+    const newQueries = known ? texts.filter(query => !known.has(normalizeSourceQueryKey(query))) : [];
+    const knownQueries = known ? texts.filter(query => known.has(normalizeSourceQueryKey(query))) : texts;
+    out[sourceId] = {
+      newQueries,
+      knownQueries,
+      knownWindow: serializeJobSearchWindow(
+        resolveJobSearchDateWindow(bookmark.coverageStartedAt, now, initialLookbackDays),
+        'source-coverage',
+      ),
+    };
+  }
+  return out;
 }
 
 /**
@@ -777,6 +924,7 @@ export function buildSourceCoverageCommitPatch(
     skippedSourceIds,
     participatingSourceIds,
     careerSnapshotId = null,
+    queryTexts,
   },
   nodeId,
 ) {
@@ -787,7 +935,12 @@ export function buildSourceCoverageCommitPatch(
   // Read against the PRE-commit bookmarks, before any of them move below.
   const priorProgress = currentSourceQueryProgress(data);
 
-  const hubAnchor = jobSearchHistoricalAnchor(data, nodeId).timestamp;
+  // Seed from the hub date only for a legacy card with no bookmarks at all; a
+  // platform that never searched on a card with bookmarks starts from the
+  // first-scan lookback, so the hub date must not stand in for it.
+  const hubAnchor = Object.keys(next).length === 0 ? jobSearchHistoricalAnchor(data, nodeId).timestamp : null;
+  // A provided location (even an empty one) is the run's own; only an absent one reads the card.
+  const currentLocation = typeof locationKey === 'string' ? locationKey.trim() : currentLocationText(data);
   if (hubAnchor != null) {
     const seededCompletedAt = normalizeCompletionTimestamp(data?.lastCompletedRunAt) ?? hubAnchor;
     for (const sourceId of uniqueSourceIds(knownSourceIds)) {
@@ -807,18 +960,34 @@ export function buildSourceCoverageCommitPatch(
     || coverageCareerSnapshotId(data?.careerSnapshotId);
   const completedIds = uniqueSourceIds(completedSourceIds);
   for (const sourceId of completedIds) {
-    const existing = hasOwn(next, sourceId) ? next[sourceId] : null;
+    const rawEntry = hasOwn(next, sourceId) ? next[sourceId] : null;
+    // The bookmark of the commit's own location, not the card's current one.
+    const existing = bookmarkIn(next, sourceId, currentLocation);
     // Some of this platform's queries may have finished in an earlier, blocked
     // run and been skipped here. They were only read up to THAT run's start, so
     // the bookmark moves to the oldest of the starts, never past it.
     const coveredFrom = hasOwn(priorProgress, sourceId)
       ? Math.min(start, priorProgress[sourceId].oldestStartedAt)
       : start;
+    // The bookmark of any other location stays beside the new one.
+    const others = { ...(rawEntry?.otherLocations || {}) };
+    delete others[currentLocation];
+    if (rawEntry && rawEntry.locationKey && rawEntry.locationKey !== currentLocation) {
+      const { locationKey: otherKey, otherLocations: _nested, ...kept } = rawEntry;
+      others[otherKey] = kept;
+    }
+    const otherKeys = Object.keys(others);
+    for (const key of otherKeys.slice(0, Math.max(0, otherKeys.length - MAX_OTHER_LOCATIONS))) delete others[key];
+    const queryKeys = Array.isArray(queryTexts) ? normalizeQueryKeys(queryTexts) : null;
     next[sourceId] = {
       coverageStartedAt: Math.max(existing?.coverageStartedAt ?? -Infinity, coveredFrom),
       completedAt: Math.max(existing?.completedAt ?? -Infinity, completed),
       runId: advanceRunId,
       ...(runCareerSnapshotId ? { careerSnapshotId: runCareerSnapshotId } : {}),
+      ...(currentLocation ? { locationKey: currentLocation } : {}),
+      ...(readContextKeyOf(readContextKey) ? { preferencesKey: readContextKeyOf(readContextKey) } : {}),
+      ...(queryKeys ? { queryKeys } : {}),
+      ...(Object.keys(others).length > 0 ? { otherLocations: others } : {}),
     };
   }
 
@@ -1063,7 +1232,7 @@ export function sourcesBehindLatest(data, nodeId, sourceIds) {
   return anchors
     .filter(anchor => anchor.timestamp != null && anchor.timestamp < newest && sourceIsCatchingUp({
       bookmark: anchor.timestamp,
-      completedAt: normalizedCoverage[anchor.sourceId]?.completedAt,
+      completedAt: sourceBookmarkForLocation(data, anchor.sourceId, normalizedCoverage)?.completedAt,
       newest,
     }))
     .sort((left, right) => left.timestamp - right.timestamp)

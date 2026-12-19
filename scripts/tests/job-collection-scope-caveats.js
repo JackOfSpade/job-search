@@ -239,12 +239,12 @@ export default [
       // renders its OWN internal <SearchPreferencesAdvisories> for the completed
       // state. Both usages must exist — this is a shared component, not two
       // independent copies that could silently drift.
-      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{data\.searchBriefPlan \|\| null\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(search),
-        'JobSearchNode.jsx must render SearchPreferencesAdvisories directly in its draft/empty state and identify a reset-retained locked plan');
+      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{data\.searchBriefPlan \|\| null\}\s+completed=\{rolesResolved\}\s*\/>/.test(search),
+        'JobSearchNode.jsx must render SearchPreferencesAdvisories directly in its draft/empty state and mute the notes of an already-resolved plan');
       assert(search.includes('searchBriefPlan={data.searchBriefPlan || null}')
         && search.includes('<JobSearchDoneState'),
       'JobSearchNode.jsx must pass searchBriefPlan through to JobSearchDoneState');
-      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{searchBriefPlan\}\s+completedLocked=\{settingsFrozen\}\s*\/>/.test(done),
+      assert(/<SearchPreferencesAdvisories\s+searchBriefPlan=\{searchBriefPlan\}\s+completed=\{rolesResolved\}\s*\/>/.test(done),
         'JobSearchDoneState.jsx must render SearchPreferencesAdvisories internally in locked-plan mode');
 
       return { componentFound: true, bothFieldsWired: true, bothCallSitesWired: true };
