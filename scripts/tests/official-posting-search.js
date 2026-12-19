@@ -99,7 +99,9 @@ export default [
         assert.equal(result.jobs.length, 2);
         assert.deepEqual(result.jobs.map(job => job.url).sort(), [row.url, bilingual.url].sort());
         assert.ok(result.jobs.every(job => !Object.hasOwn(job, 'language')), 'majority-English results need no language chip');
-        for (const key of ['title', 'company', 'location', 'salary', 'snippet', 'url']) assert.equal(result.jobs[0][key], row[key]);
+        // Result order is not part of this contract, so find the listing by its URL.
+        const platform = result.jobs.find(job => job.url === row.url);
+        for (const key of ['title', 'company', 'location', 'salary', 'snippet', 'url']) assert.equal(platform[key], row[key]);
         assert.ok(result.jobs.every(job => !Object.hasOwn(job, 'officialPosting')), 'scraped rows carry no officialPosting until the Board researches them');
         const state = await readRunState(canvasFilePath, Date.now(), { nodeId });
         const stagedCount = url => state.stagedJobs.filter(entry => entry.job?.url === url).length;
